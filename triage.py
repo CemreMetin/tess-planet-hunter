@@ -173,5 +173,5 @@ if __name__ == "__main__":
         print("Kullanim: python triage.py [pending_candidates/scored_xxx.npz]")
         print("pending_candidates/ icinde henuz paket bulunamadi.")
         sys.exit(1)
-    CandidateTriage(target_npz)
+    triage = CandidateTriage(target_npz)
     plt.show()

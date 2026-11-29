@@ -75,6 +75,14 @@ A few real bugs I hit and fixed along the way:
 
 ---
 
+## Field Log & First Real Recoveries
+
+On **Hunt #1 (2026-11-29)** — after scanning the first **925 stars** (logging 5,535 flares and 47 eclipsing binaries) — the pipeline independently recovered **3 confirmed exoplanets** blind to 3-decimal period precision: **WASP-119 b** (`2.500 d`), **WASP-46 b** (`1.430 d`), and **WASP-112 b** (`3.035 d`), plus an unresolved non-TOI candidate (**`TIC 150101472`**) — along with plenty of honest AI mistakes and lessons for v2.
+
+Read the full Sunday-by-Sunday story (wins, bugs, and failures) in [docs/hunt_log.md](docs/hunt_log.md).
+
+---
+
 ## Want to Run It Yourself?
 
 You can fork this repo and run your own nightly planet hunt in about 20 minutes:

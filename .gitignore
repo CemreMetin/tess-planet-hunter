@@ -11,3 +11,4 @@ data/tess_tce_training.npz
 data/tess_tce_splits.npz
 ai/weights/*.pt
 ai/reports/*.png
+docs/review_pages/
