@@ -1,0 +1,13 @@
+# Lokal Pazar dossier ortami (Windows Python 3.12). Bulut tarayicisi requirements-worker.txt kullanir.
+leo-vetter==1.2.0
+exovetter==0.0.16
+lpproj
+batman-package==2.5.3
+wotan==2.1.1
+setuptools
+astroquery
+lightkurve
+matplotlib
+scipy
+pandas
+numpy

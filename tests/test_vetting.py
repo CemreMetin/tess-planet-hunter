@@ -1,0 +1,167 @@
+"""v3-vetter agsiz testleri (requirements-vet.txt ortami): python -m tests.test_vetting"""
+import json
+import os
+import sys
+import tempfile
+import numpy as np
+import pandas as pd
+
+from vetting.catalogs import harmonic_ratio, match_table, summarize
+from vetting.multisector import crowdsap_audit, pick_sectors, refine_bls
+from vetting.gaia_neb import sg1_delta_m, classify_neighbors, apply_centroid_clearance
+from vetting.pixel_centroid import difference_centroid
+from vetting import run_dossier
+
+
+def test_vetting_does_not_import_worker():
+    assert "pipeline.worker" not in sys.modules, "vetting AltaiPony'li worker'i yuklememeli"
+
+
+def test_bidirectional_harmonic():
+    assert harmonic_ratio(3.0, 3.02) == 1
+    assert harmonic_ratio(3.0, 6.05) == 2  # %0.8
+    assert harmonic_ratio(3.0, 6.1) is None  # %1.7
+    assert harmonic_ratio(3.0, 1.0) == 1 / 3  # katalog daha kisa
+    assert harmonic_ratio(3.0, 15.1) == 5
+    assert harmonic_ratio(3.0, 18.0) is None  # 6x listede yok
+    assert harmonic_ratio(3.0, np.nan) is None
+
+
+def test_match_table_tic_cone_and_harmonic():
+    df = pd.DataFrame({
+        "TIC ID": ["100", "200", "300", "400"],
+        "RA": ["06:08:25.46", "92.1061", "92.2000", "10.0"],  # sekseagesimal + derece karisik (ExoFOP TOI / CTOI)
+        "Dec": ["-63:15:15.4", "-63.2700", "-63.2543", "10.0"],
+        "Period (days)": ["3.2785", "1.6393", "3.2785", "3.2785"],
+        "TOI": ["1.01", "2.01", "3.01", "4.01"],
+    })
+    m = {x["id"]: x for x in match_table(df, "TOI", "100", 92.10608, -63.254273, 3.27847, "TIC ID", "RA", "Dec", "Period (days)", "TOI")}
+    assert set(m) == {"1.01", "2.01"}, m  # 2.01 ~57", 3.01 ~152" (disarida), 4.01 cok uzak
+    assert m["1.01"]["same_tic"] and m["1.01"]["harmonic"] == 1
+    assert not m["2.01"]["same_tic"] and m["2.01"]["harmonic"] == 0.5 and not m["2.01"]["within_21"]
+    s = summarize({"matches": list(m.values()), "status": {"exofop_toi": "OK", "vsx": "QUERY_FAILED: x"}})
+    assert s["known_toi"] == ["1.01"] and s["nearby_toi_harmonic"] == ["2.01"] and s["query_failed"] == ["vsx"]
+
+
+def test_crowdsap_audit():
+    assert crowdsap_audit([0.99, 0.98, 0.985])["warning"] is None
+    assert "min CROWDSAP" in crowdsap_audit([0.75, 0.76])["warning"]
+    assert "fark" in crowdsap_audit([0.97, 0.90])["warning"]
+    assert crowdsap_audit([None])["warning"] == "CROWDSAP yok"
+
+
+def test_pick_sectors_spread():
+    secs = [(s, f"u{s}") for s in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 27, 28, 29, 30, 61, 62, 63)]
+    pick = [s for s, _ in pick_sectors(secs, 8)]
+    assert len(pick) == 8 and pick[0] == 1 and pick[-1] == 63 and any(s >= 27 for s in pick[1:-1])
+
+
+def test_sg1_delta_m():
+    assert abs(sg1_delta_m(0.01) - 5.5) < 1e-9
+    assert abs(sg1_delta_m(0.002) - (-2.5 * np.log10(0.002) + 0.5)) < 1e-9
+    nb = [{"Gmag": 14.0}, {"Gmag": 18.0}, {"Gmag": np.nan}]  # dm 3.67 (acik), 7.67 (> 7.25 elenir), bilinmiyor
+    dm = classify_neighbors(nb, 10.333, 0.002)  # dm_max ~7.25
+    assert abs(dm - 7.248) < 0.01
+    assert [n["sg1"] for n in nb] == ["Needs centroid/SG1 check", "Cleared — too faint", "Needs centroid/SG1 check"]
+
+
+def _synthetic_tpf(source_dims, seed=0):
+    rng = np.random.default_rng(seed)
+    t = np.arange(0.0, 27.0, 2.0 / 1440.0)
+    rows, cols = np.mgrid[0:11, 0:11]
+    psf = lambda c, r: np.exp(-((cols - c) ** 2 + (rows - r) ** 2) / (2 * 0.9**2))
+    target, neighbor = 20000.0 * psf(5.0, 5.0), 4000.0 * psf(7.5, 5.0)
+    period, t0, dur = 3.0, 1.0, 0.12
+    in_tr = np.abs(((t - t0 + 0.5 * period) % period) - 0.5 * period) < 0.5 * dur
+    scale_t = np.where(in_tr & (source_dims == "target"), 0.99, 1.0)
+    scale_n = np.where(in_tr & (source_dims == "neighbor"), 0.80, 1.0)
+    cube = scale_t[:, None, None] * target + scale_n[:, None, None] * neighbor + 50.0
+    cube = cube + rng.normal(0, 15.0, cube.shape)
+    return t, cube, period, t0, dur
+
+
+def test_difference_image_centroid_shift():
+    t, cube, p, t0, dur = _synthetic_tpf("neighbor")
+    r = difference_centroid(t, cube, p, t0, dur, target_colrow=(5.0, 5.0), n_boot=60)
+    assert r["status"] == "OK" and abs(r["diff_col"] - 7.5) < 0.4, r["diff_col"]
+    assert r["offset_flag"] and r["offset_arcsec"] > 30, r
+    t, cube, p, t0, dur = _synthetic_tpf("target")
+    r = difference_centroid(t, cube, p, t0, dur, target_colrow=(5.0, 5.0), n_boot=60)
+    assert not r["offset_flag"] and r["offset_arcsec"] < 3, r
+
+
+def test_refine_bls_narrow_grid():
+    rng = np.random.default_rng(1)
+    t = np.arange(1325.0, 1352.0, 2.0 / 1440.0)
+    f = 1 + rng.normal(0, 1e-3, t.size)
+    f[np.abs(((t - 1326.2 + 1.5) % 3.0) - 1.5) < 0.06] -= 0.003
+    best, summary = refine_bls(t, f, np.full(t.size, 1e-3), 3.03, 0.12)  # %1 yanlis baslangic
+    assert abs(best["period"] - 3.0) < 3e-3 and best["alias"] == 1.0, best
+    assert abs(best["depth"] - 0.003) < 5e-4 and len(summary) == 3
+
+
+def _fake_result():
+    t = np.arange(1325.0, 1352.0, 10.0 / 1440.0)
+    f = 1 + np.random.default_rng(2).normal(0, 1e-3, t.size)
+    f[np.abs(((t - 1326.2 + 1.5) % 3.0) - 1.5) < 0.06] -= 0.003
+    cube_t, cube, p, t0, dur = _synthetic_tpf("target")
+    cen = difference_centroid(cube_t, cube, p, t0, dur, target_colrow=(5.0, 5.0), n_boot=20)
+    cen.update(sector=1, target_from="wcs", exovetter_centroid={"status": "unavailable"})
+    par = lambda v, s: {"value": v, "sigma": s, "source": "leo"}
+    r = {
+        "tic": "999", "ra": 92.1, "dec": -63.2, "tmag": 10.0, "generated_utc": "2026-11-29T00:00:00+00:00",
+        "vetter_version": run_dossier.VETTER_VERSION,
+        "initial_ephemeris": {"period": 3.0, "t0": 1326.2, "dur_h": 2.88, "source": "cli"},
+        "refined": {"alias": 1.0, "period": 3.0, "t0": 1338.2, "duration": 0.12, "depth": 0.003, "snr": 40.0},
+        "aliases": [],
+        "multisector": {"sectors": [1], "all_sectors": [1], "n_available": 1, "crowdsap": {1: 0.99},
+                        "crowdsap_audit": crowdsap_audit([0.99]), "has_spoc_dv": False},
+        "catalog": {"matches": [], "status": {"exofop_toi": "OK", "vsx": "QUERY_FAILED: Timeout"}},
+        "flux": {"leo_status": "OK", "leo_metrics": {"MES": 40.0, "sig_dep": 0.5}, "leo": {"FA": [], "FP": [], "errors": []},
+                 "lpp": {"status": "OK", "norm_lpp": 1.2, "pass": True}, "star": {"u1": 0.4, "u2": 0.2}, "tlc": None,
+                 "params": {"period": par(3.0, 1e-5), "t0": par(1338.2, 4e-4), "depth_ppm": par(3000.0, 60.0), "dur_h": par(2.88, 0.05)}},
+        "gaia": {"status": "OK", "target": {"source_id": "1", "ra": 92.1, "dec": -63.2, "Gmag": 10.3, "RUWE": 0.9, "IPDfmp": 0, "NSS": 0},
+                 "flags": [], "dm_sg1": 6.8, "neighbors_21": [],
+                 "neighbors_150": [{"source_id": "2", "ra": 92.105, "dec": -63.2, "sep_arcsec": 8.1, "Gmag": 18.8, "delta_mag": 8.5, "sg1": "Cleared — too faint"}]},
+        "centroid": cen,
+    }
+    r["catalog_summary"] = summarize(r["catalog"])
+    return r, {"time": t, "flux": f}
+
+
+def test_decision_and_outputs():
+    r, ms = _fake_result()
+    r["verdict"] = run_dossier.decide(r)
+    assert r["verdict"]["decision"] == "REVIEW" and any("vsx" in x for x in r["verdict"]["review"]), r["verdict"]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = run_dossier.write_outputs(r, ms, tmp)
+        with open(os.path.join(folder, "vetting.json"), encoding="utf-8") as fh:
+            js = json.load(fh)
+        assert js["verdict"]["decision"] == "REVIEW" and "diff_image" not in js["centroid"]
+        md = open(os.path.join(folder, "dossier.md"), encoding="utf-8").read()
+        assert "**Karar: REVIEW**" in md and "BJD_TDB" in md and "QUERY_FAILED" in md
+        assert os.path.getsize(os.path.join(folder, "diagnostic_sheet.png")) > 20000
+    r["catalog"]["status"]["vsx"] = "OK"
+    r["catalog_summary"] = summarize(r["catalog"])
+    assert run_dossier.decide(r)["decision"] == "PASS"
+    r["catalog"]["matches"] = [{"source": "TESS-EB", "id": "999", "same_tic": True, "within_21": True, "harmonic": 1}]
+    r["catalog_summary"] = summarize(r["catalog"])
+    assert run_dossier.decide(r)["decision"] == "REJECT"
+
+
+def test_centroid_clearance_and_vsx_planet():
+    g = {"neighbors_150": [{"sep_arcsec": 3.0, "sg1": "Needs centroid/SG1 check"}, {"sep_arcsec": 17.2, "sg1": "Needs centroid/SG1 check"}]}
+    r = apply_centroid_clearance(g, {"status": "OK", "offset_flag": False, "offset_arcsec": 1.9, "sigma_arcsec": 0.93})
+    assert abs(r - 4.69) < 0.01 and g["neighbors_150"][0]["sg1"].startswith("Needs") and g["neighbors_150"][1]["sg1"].startswith("Cleared")
+    assert apply_centroid_clearance(g, {"status": "OK", "offset_flag": True, "offset_arcsec": 30, "sigma_arcsec": 1}) is None
+    s = summarize({"matches": [{"source": "VSX", "id": "WASP-46", "Type": "EP", "within_21": True, "same_tic": False, "harmonic": 1},
+                               {"source": "VSX", "id": "V1", "Type": "DSCT", "within_21": True, "same_tic": False, "harmonic": 2}], "status": {}})
+    assert s["known_toi"] == ["VSX:WASP-46 (EP)"] and s["variable_match"] == ["V1 (DSCT)"], s
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("PASS", name)
+    print("OK")

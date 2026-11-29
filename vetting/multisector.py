@@ -1,0 +1,148 @@
+"""B2 — Coklu sektor birlestirme ve dar dogrusal izgarali BLS rafinasyonu."""
+import time
+import numpy as np
+from astropy.timeseries import BoxLeastSquares
+from astroquery.mast import Observations
+from wotan import flatten as wotan_flatten
+from pipeline.preprocessing import download_lightcurve_from_uri, DV_SUFFIXES
+
+MAX_SECTORS = 8
+CROWDSAP_MIN = 0.80
+CROWDSAP_SPREAD = 0.05
+MASK_WIDTH = 3.0  # +-1.5 x sure
+WINDOW_FACTOR = 6.0
+MIN_WINDOW_DAYS = 0.75
+REFINE_FRAC = 0.02  # P0 etrafinda +-%2
+ALIASES = (1.0, 2.0, 0.5)
+
+
+def list_spoc_sectors(tic, max_retries=3):
+    """MAST'taki tum 120 s SPOC *_lc.fits urunleri. Doner: ([(sektor, data_uri)], has_spoc_dv)."""
+    for attempt in range(1, max_retries + 1):
+        try:
+            obs = Observations.query_criteria(obs_collection="TESS", provenance_name="SPOC",
+                                              dataproduct_type="timeseries", target_name=str(tic))
+            break
+        except Exception:
+            if attempt == max_retries:
+                raise
+            time.sleep(2 * attempt)
+    sectors, dv = {}, False
+    for row in obs:
+        url = str(row["dataURL"]) if row["dataURL"] else ""
+        dv |= url.endswith(DV_SUFFIXES)
+        if url.endswith("_lc.fits") and row["sequence_number"] is not np.ma.masked:
+            sectors.setdefault(int(row["sequence_number"]), url)
+    return sorted(sectors.items()), dv
+
+
+def pick_sectors(sectors, max_n=MAX_SECTORS):
+    """Gozlem tarihine (sektor numarasi) esit aralikla yayilmis en fazla max_n sektor; ilk ve son her zaman icinde."""
+    if len(sectors) <= max_n:
+        return list(sectors)
+    idx = np.unique(np.round(np.linspace(0, len(sectors) - 1, max_n)).astype(int))
+    return [sectors[i] for i in idx]
+
+
+def crowdsap_audit(values):
+    """CROWDSAP (aperture'daki hedef akisi orani). PDCSAP zaten duzeltilmis: sadece uyari, ikinci duzeltme yok."""
+    v = np.array([x for x in values if x is not None and np.isfinite(x)], dtype=float)
+    if len(v) == 0:
+        return {"min": None, "max": None, "spread": None, "warning": "CROWDSAP yok"}
+    warn = []
+    if v.min() < CROWDSAP_MIN:
+        warn.append(f"min CROWDSAP={v.min():.3f} < {CROWDSAP_MIN}")
+    if v.max() - v.min() > CROWDSAP_SPREAD:
+        warn.append(f"CROWDSAP sektorler arasi fark={v.max() - v.min():.3f} > {CROWDSAP_SPREAD}")
+    return {"min": float(v.min()), "max": float(v.max()), "spread": float(v.max() - v.min()), "warning": "; ".join(warn) or None}
+
+
+def transit_mask(t, period, t0, dur, width=MASK_WIDTH):
+    return np.abs(((t - t0 + 0.5 * period) % period) - 0.5 * period) < 0.5 * width * dur
+
+
+def flatten_sector(t, f, period, t0, dur):
+    mask = transit_mask(t, period, t0, dur) if period else None
+    window = max(MIN_WINDOW_DAYS, WINDOW_FACTOR * dur) if period else MIN_WINDOW_DAYS
+    return wotan_flatten(t, f, method="biweight", window_length=window, break_tolerance=0.5, edge_cutoff=0.25, cval=5.0, mask=mask)
+
+
+def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS):
+    """Doner: dict(time, raw, flux, flux_err, sector, sectors, crowdsap, meta, has_spoc_dv, primary_sector, lcs).
+
+    period None ise kor (maskesiz) duzlestirme yapilir.
+    """
+    all_sectors, has_dv = list_spoc_sectors(tic)
+    if not all_sectors:
+        raise RuntimeError(f"TIC {tic}: SPOC 120 s isik egrisi yok")
+    chosen = pick_sectors(all_sectors, max_sectors)
+    parts, crowd, lcs, meta = [], {}, {}, None
+    for sec, uri in chosen:
+        try:
+            lc = download_lightcurve_from_uri(uri, timeout=90)
+        except Exception as e:
+            print(f"  sektor {sec} indirilemedi: {type(e).__name__}")
+            continue
+        t = np.asarray(lc.time.value, dtype=np.float64)
+        med = float(np.nanmedian(lc.flux.value))
+        f = np.asarray(lc.flux.value, dtype=np.float64) / med
+        e = np.asarray(lc.flux_err.value, dtype=np.float64) / med
+        flat = flatten_sector(t, f, period, t0, dur)
+        ok = np.isfinite(flat)
+        parts.append((t[ok], f[ok], flat[ok], e[ok], np.full(ok.sum(), sec)))
+        crowd[sec] = lc.meta.get("CROWDSAP")
+        lcs[sec] = lc
+        meta = meta or dict(lc.meta)
+    if not parts:
+        raise RuntimeError(f"TIC {tic}: hicbir sektor indirilemedi")
+    t, raw, flux, err, sector = (np.concatenate(x) for x in zip(*parts))
+    order = np.argsort(t)
+    return {
+        "time": t[order], "raw": raw[order], "flux": flux[order], "flux_err": err[order], "sector": sector[order],
+        "sectors": [s for s, _ in chosen if s in lcs], "n_available": len(all_sectors),
+        "all_sectors": [s for s, _ in all_sectors], "uris": dict(chosen),
+        "crowdsap": {int(k): (float(v) if v is not None else None) for k, v in crowd.items()},
+        "crowdsap_audit": crowdsap_audit(list(crowd.values())), "meta": meta, "has_spoc_dv": has_dv,
+    }
+
+
+def _linear_grid(center, frac, dur, baseline, max_n=20000):
+    # Komsu periyotlar arasi faz kaymasi tum veri boyunca < sure / 4
+    step = max(dur * center / (4.0 * baseline), 1e-6)
+    n = int(min(max_n, max(200, 2 * frac * center / step)))
+    return np.linspace(center * (1 - frac), center * (1 + frac), n)
+
+
+def refine_bls(t, f, e, p0, dur0, aliases=ALIASES, frac=REFINE_FRAC):
+    """P0, 2 P0, P0/2 etrafinda ters varyans agirlikli dar BLS. Doner: en guclu cozum + her alias'in ozeti."""
+    bls = BoxLeastSquares(t, f, dy=e)
+    baseline = float(t.max() - t.min())
+    best, summary = None, []
+    for a in aliases:
+        p = a * p0
+        if p * 2 > baseline:
+            continue
+        durs = np.clip(dur0 * np.array([0.6, 0.75, 0.9, 1.0, 1.15, 1.35, 1.6]), 0.01, 0.2 * p)
+        res = bls.power(_linear_grid(p, frac, dur0, baseline), np.unique(durs), objective="snr")
+        i = int(np.argmax(res.power))
+        sol = {"alias": a, "period": float(res.period[i]), "t0": float(res.transit_time[i]), "duration": float(res.duration[i]),
+               "depth": float(res.depth[i]), "depth_err": float(res.depth_err[i]), "snr": float(res.depth_snr[i]), "power": float(res.power[i])}
+        summary.append(sol)
+        if best is None or sol["power"] > best["power"]:
+            best = sol
+    if best is None:
+        raise RuntimeError("Rafinasyon icin taban cizgisi yetersiz")
+    # T0'i verinin ortasina en yakin epoga tasi: P ve T0 hatalari en az korelasyonlu olur
+    n_mid = np.round((np.median(t) - best["t0"]) / best["period"])
+    best["t0"] += n_mid * best["period"]
+    return best, summary
+
+
+def blind_bls(t, f, e, pmin=0.5, pmax=11.0):
+    """Parametre bilinmiyorsa tek sektor hizli BLS (log periyot izgarasi)."""
+    pmax = min(pmax, (t.max() - t.min()) / 2.2)
+    periods = np.geomspace(pmin, pmax, 5000)
+    durs = np.geomspace(0.02, 0.25, 12)
+    res = BoxLeastSquares(t, f, dy=e).power(periods, durs)
+    i = int(np.argmax(res.power))
+    return float(res.period[i]), float(res.transit_time[i]), float(res.duration[i])
