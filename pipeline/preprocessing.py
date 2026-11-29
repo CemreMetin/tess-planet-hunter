@@ -11,8 +11,11 @@ MAST_DOWNLOAD_URL = "https://mast.stsci.edu/api/v0.1/Download/file"
 
 
 def fetch_spoc_urls(tic_ids, chunk_size=25, max_retries=3):
-    """TIC listesi icin MAST'tan toplu halde SPOC *_lc.fits URL'lerini ceker (kucuk parca + retry)."""
-    url_map = {}
+    """TIC listesi icin MAST'tan toplu halde SPOC *_lc.fits URL'lerini ceker (kucuk parca + retry).
+
+    Her TIC icin en erken sektorun 120 s dosyasi secilir (deterministik).
+    """
+    best = {}  # tic -> (sektor, dataURL)
     tic_strs = [str(t).strip() for t in tic_ids]
 
     for i in range(0, len(tic_strs), chunk_size):
@@ -37,10 +40,16 @@ def fetch_spoc_urls(tic_ids, chunk_size=25, max_retries=3):
         for row in obs:
             tic = str(row["target_name"]).strip().lstrip("0")
             data_url = str(row["dataURL"]) if row["dataURL"] else ""
-            if tic and tic not in url_map and data_url.endswith("_lc.fits"):
-                url_map[tic] = data_url
+            # "_lc.fits" = 120 s SPOC; 20 s urunler "-a_fast-lc.fits", DV raporlari "_dvt.fits" ile biter
+            if not tic or not data_url.endswith("_lc.fits"):
+                continue
+            # En erken sektor (esitlikte URL sirasi): MAST satir sirasi degisse de ayni dosya secilir
+            seq = row["sequence_number"]
+            key = (int(seq) if seq is not np.ma.masked else 10**6, data_url)
+            if tic not in best or key < best[tic]:
+                best[tic] = key
 
-    return url_map
+    return {tic: key[1] for tic, key in best.items()}
 
 
 def download_lightcurve_from_uri(data_uri, timeout=25):

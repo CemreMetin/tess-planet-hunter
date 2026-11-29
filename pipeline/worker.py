@@ -31,7 +31,10 @@ TRANSIT_MASK_WIDTH = 3.0  # Ikinci geciste maskelenen pencere = 3 x sure (+-1.5 
 FLATTEN_WINDOW = 501  # Kadans sayisi; 2 dk kadansta ~16.7 saat
 PIPELINE_VERSION = "v2"  # batch npz'e yazilir: v1 (maskesiz detrending) gorunumleri egitimde karismasin
 
-SCAN_LOG_COLUMNS = ["tic_id", "status", "sde", "period", "depth_ppm", "reason"]
+SCAN_LOG_COLUMNS = [
+    "tic_id", "status", "sde", "period", "t0", "duration_h", "depth_ppm", "sector",
+    "n_points", "noise_ppm", "data_uri", "pipeline_version", "run_utc", "reason",
+]
 
 
 def _safe_float(val, default):
@@ -121,9 +124,13 @@ def _constrained_bls(t, f, max_period):
 
 def analyze_lightcurve(lc, tic_str, flares_csv=None):
     """Tek isik egrisini isler. Doner: scan_log alanlari + aday ise views/scalars, EB ise eb_row."""
-    out = {"tic_id": tic_str, "status": "", "sde": np.nan, "period": np.nan, "depth_ppm": np.nan, "reason": ""}
-
     meta = getattr(lc, "meta", {}) or {}
+    sector = meta.get("SECTOR")
+    out = {
+        "tic_id": tic_str, "status": "", "sde": np.nan, "period": np.nan, "t0": np.nan, "duration_h": np.nan,
+        "depth_ppm": np.nan, "sector": int(sector) if sector is not None else "", "n_points": "", "noise_ppm": np.nan,
+        "reason": "",
+    }
     r_star = _safe_float(meta.get("RADIUS"), 1.0)
     teff = _safe_float(meta.get("TEFF"), 5500.0)
 
@@ -140,6 +147,8 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
     t, f = _flatten(lc)
     if len(t) < 200:
         return {**out, "status": "too_few_points", "reason": ";".join(notes + [f"n={len(t)} after flatten"])}
+    # Ilk duzlestirme sonrasi robust gurultu (MAD -> sigma); injection-recovery normalizasyonu icin
+    out.update(n_points=len(t), noise_ppm=round(1.4826 * float(np.median(np.abs(f - np.median(f)))) * 1e6, 1))
 
     max_p = min(MAX_PERIOD_DAYS, (t.max() - t.min()) / 2.2)
     if max_p <= 0.6:
@@ -153,7 +162,7 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
     best = int(np.nanargmax(power))
     sde = float((power[best] - np.nanmean(power)) / std_p)
     p_best, t0_best, dur_best = float(periods[best]), float(t0s[best]), float(durations[best])
-    out.update(sde=round(sde, 2), period=round(p_best, 5))
+    out.update(sde=round(sde, 2), period=round(p_best, 5), t0=round(t0_best, 5), duration_h=round(dur_best * 24.0, 3))
     dur_note = f"dur={dur_best * 24:.2f}h"
 
     if sde < SDE_THRESHOLD:
@@ -208,10 +217,22 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
     return out
 
 
+def migrate_csv_columns(path, columns):
+    """CSV basligi `columns` degilse eski satirlari kaybetmeden yeni basliga tasir (eksik alanlar bos)."""
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return
+    with open(path, newline="") as fh:
+        header = next(csv.reader(fh), [])
+    if header == list(columns):
+        return
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    df.reindex(columns=list(columns) + [c for c in df.columns if c not in columns], fill_value="").to_csv(path, index=False)
+
+
 def _append_scan_log(path, row):
     write_header = not os.path.exists(path) or os.path.getsize(path) == 0
     with open(path, "a", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=SCAN_LOG_COLUMNS, extrasaction="ignore")
+        w = csv.DictWriter(fh, fieldnames=SCAN_LOG_COLUMNS, extrasaction="ignore", restval="")
         if write_header:
             w.writeheader()
         w.writerow(row)
@@ -241,11 +262,15 @@ def process_batch(batch_size=None):
         print("Kuyruk tamamlandi veya bos.")
         return
 
+    migrate_csv_columns(scan_log, SCAN_LOG_COLUMNS)
+    run_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
     print(f"MAST'tan {len(batch_tics)} hedef icin SPOC FITS adresleri toplu cekiliyor...")
-    url_map = fetch_spoc_urls(batch_tics, chunk_size=100)
+    url_map = fetch_spoc_urls(batch_tics)
     print(f"Indirilecek SPOC hedef sayisi: {len(url_map)}")
 
     collected_tics, collected_g, collected_l, collected_scalars, collected_sde = [], [], [], [], []
+    collected_t0, collected_sector, collected_uri = [], [], []
     status_counts = {}
     n_done = 0
 
@@ -274,11 +299,15 @@ def process_batch(batch_size=None):
             collected_l.append(row["l_view"])
             collected_scalars.append(row["scalars"])
             collected_sde.append(row["sde"])
+            collected_t0.append(row["t0"])
+            collected_sector.append(row["sector"] if row["sector"] != "" else -1)
+            collected_uri.append(data_uri)
             print(f"[ADAY] TIC {tic_str} | P={row['period']:.3f}g | SDE={row['sde']:.1f} | {row['reason']}")
         if "eb_row" in row:
             write_header = not os.path.exists(eb_csv) or os.path.getsize(eb_csv) == 0
             pd.DataFrame([row["eb_row"]]).to_csv(eb_csv, mode="a", header=write_header, index=False)
 
+        row.update(data_uri=data_uri or "", pipeline_version=PIPELINE_VERSION, run_utc=run_utc)
         _append_scan_log(scan_log, row)
         status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
 
@@ -292,6 +321,9 @@ def process_batch(batch_size=None):
             local_views=np.array(collected_l, dtype=np.float32),
             scalars=np.array(collected_scalars, dtype=np.float32),
             sde=np.array(collected_sde, dtype=np.float32),
+            t0=np.array(collected_t0, dtype=np.float64),  # BTJD; float32 ~10 s cozunurluk kaybeder
+            sector=np.array(collected_sector, dtype=np.int16),
+            data_uri=np.array(collected_uri),
             pipeline_version=np.array(PIPELINE_VERSION),
         )
         print(f"Kaydedildi: {out_npz} ({len(collected_tics)} aday)")

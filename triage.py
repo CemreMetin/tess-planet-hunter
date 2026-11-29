@@ -7,6 +7,17 @@ import matplotlib.pyplot as plt
 
 plt.rcParams["toolbar"] = "None"
 
+REJECT_KEYS = {"1": "pulsator", "2": "eb", "3": "noise", "4": "known_toi", "5": "systematic"}
+TRIAGE_COLUMNS = [
+    "tic_id", "decision", "reject_reason", "ai_score", "sde", "period_days", "t0", "depth_ppm", "rp_jup",
+    "sector", "pipeline_version", "source_batch",
+]
+
+
+def _optional(data, key, n, fill):
+    # Eski scored paketlerinde alan yok; skaler (0-d) pipeline_version da her satira yayilir
+    return np.broadcast_to(data[key], (n,)) if key in data else np.full(n, fill)
+
 
 class CandidateTriage:
     def __init__(self, npz_path, log_dir="triage_logs"):
@@ -21,6 +32,10 @@ class CandidateTriage:
         self.scalars = data["scalars"]
         self.scores = data["scores"] if "scores" in data else np.full(len(self.tic_ids), np.nan)
         self.sdes = data["sde"] if "sde" in data else np.full(len(self.tic_ids), np.nan)
+        n = len(self.tic_ids)
+        self.t0s = _optional(data, "t0", n, np.nan)
+        self.sectors = _optional(data, "sector", n, -1)
+        self.versions = _optional(data, "pipeline_version", n, "")
 
         self.total = len(self.tic_ids)
         self.idx = 0
@@ -33,14 +48,15 @@ class CandidateTriage:
         self.fig = plt.figure(figsize=(13, 6), facecolor="#121212")
         self.fig.canvas.manager.set_window_title(f"Triyaj - {os.path.basename(self.npz_path)}")
 
-        self.ax_global = self.fig.add_axes([0.06, 0.12, 0.42, 0.70], facecolor="#1e1e1e")
-        self.ax_local = self.fig.add_axes([0.54, 0.12, 0.42, 0.70], facecolor="#1e1e1e")
+        self.ax_global = self.fig.add_axes([0.06, 0.14, 0.42, 0.68], facecolor="#1e1e1e")
+        self.ax_local = self.fig.add_axes([0.54, 0.14, 0.42, 0.68], facecolor="#1e1e1e")
 
         self.hud = self.fig.text(0.06, 0.88, "", color="#00F0FF", fontsize=10.5, family="monospace")
         self.fig.text(
             0.06,
-            0.03,
-            "[Sag] Onayla  |  [Asagi] Ele  |  [Yukari] Supheli  |  [Sol] Geri Al  |  [q] Kaydet & Cikis",
+            0.02,
+            "[Sag] Onayla  |  [Asagi] Genel Ele  |  [Yukari] Supheli  |  [Sol] Geri Al  |  [q] Kaydet & Cikis\n"
+            "Hizli Ele: [1] pulsator  [2] eb  [3] noise  [4] known_toi  [5] systematic",
             color="#888888",
             fontsize=9,
             family="monospace",
@@ -94,18 +110,25 @@ class CandidateTriage:
 
         self.fig.canvas.draw_idle()
 
-    def record_decision(self, label):
+    def record_decision(self, label, reject_reason=""):
         if self.idx >= self.total:
             return
-        P, depth, Rp, Rstar, Teff, dur_h = self.scalars[self.idx]
-        score = float(self.scores[self.idx]) if np.isfinite(self.scores[self.idx]) else -1.0
-        self.decisions[self.idx] = {
-            "tic_id": str(self.tic_ids[self.idx]),
+        i = self.idx
+        P, depth, Rp, Rstar, Teff, dur_h = self.scalars[i]
+        score = float(self.scores[i]) if np.isfinite(self.scores[i]) else -1.0
+        sde, t0, sector = float(self.sdes[i]), float(self.t0s[i]), int(self.sectors[i])
+        self.decisions[i] = {
+            "tic_id": str(self.tic_ids[i]),
             "decision": label,
+            "reject_reason": reject_reason,
             "ai_score": round(score, 4),
+            "sde": round(sde, 2) if np.isfinite(sde) else "",
             "period_days": round(float(P), 5),
+            "t0": round(t0, 5) if np.isfinite(t0) else "",
             "depth_ppm": round(float(depth * 1e6), 1),
             "rp_jup": round(float(Rp), 3),
+            "sector": sector if sector >= 0 else "",
+            "pipeline_version": str(self.versions[i]),
             "source_batch": os.path.basename(self.npz_path),
         }
         self.idx += 1
@@ -127,9 +150,9 @@ class CandidateTriage:
             if not rows:
                 continue
             csv_path = os.path.join(self.log_dir, f"{label}_candidates.csv")
-            new_df = pd.DataFrame(rows)
+            new_df = pd.DataFrame(rows, columns=TRIAGE_COLUMNS)
             if os.path.exists(csv_path) and os.path.getsize(csv_path) > 0:
-                old_df = pd.read_csv(csv_path, dtype={"tic_id": str})
+                old_df = pd.read_csv(csv_path, dtype=str, keep_default_na=False)
                 # Ayni batch+tic_id varsa guncelle (cift kaydi ve undo artiklarini onler)
                 if "source_batch" in old_df.columns:
                     keep_mask = ~(
@@ -137,10 +160,11 @@ class CandidateTriage:
                         & (old_df["tic_id"].isin(new_df["tic_id"]))
                     )
                     old_df = old_df[keep_mask]
-                out_df = pd.concat([old_df, new_df], ignore_index=True)
+                out_df = pd.concat([old_df, new_df.astype(str).replace("nan", "")], ignore_index=True)
             else:
                 out_df = new_df
-            out_df.to_csv(csv_path, index=False)
+            extra = [c for c in out_df.columns if c not in TRIAGE_COLUMNS]
+            out_df.reindex(columns=TRIAGE_COLUMNS + extra, fill_value="").fillna("").to_csv(csv_path, index=False)
         print(f"Triyaj kararlari kaydedildi ({len(self.decisions)} aday) -> {self.log_dir}/")
 
     def on_close(self, _event):
@@ -150,7 +174,9 @@ class CandidateTriage:
         if event.key == "right":
             self.record_decision("verified")
         elif event.key == "down":
-            self.record_decision("rejected")
+            self.record_decision("rejected", "general")
+        elif event.key in REJECT_KEYS:
+            self.record_decision("rejected", REJECT_KEYS[event.key])
         elif event.key == "up":
             self.record_decision("flagged")
         elif event.key == "left":

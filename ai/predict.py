@@ -41,6 +41,7 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
     model, mean, scale = load_checkpoint(weights_path, map_location="cpu")
 
     all_tics, all_g, all_l, all_s, all_sde = [], [], [], [], []
+    all_t0, all_sector, all_uri, all_ver = [], [], [], []
     skipped_v1 = 0
     for path in npz_paths:
         data = np.load(path, allow_pickle=True)
@@ -54,7 +55,13 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
         all_g.append(data["global_views"])
         all_l.append(data["local_views"])
         all_s.append(data["scalars"])
-        all_sde.append(data["sde"] if "sde" in data else np.zeros(len(data["tic_ids"]), dtype=np.float32))
+        n = len(data["tic_ids"])
+        all_sde.append(data["sde"] if "sde" in data else np.zeros(n, dtype=np.float32))
+        # v2.1 oncesi batch'lerde yok: bilinmiyor olarak isaretle
+        all_t0.append(data["t0"] if "t0" in data else np.full(n, np.nan))
+        all_sector.append(data["sector"] if "sector" in data else np.full(n, -1, dtype=np.int16))
+        all_uri.append(data["data_uri"].astype(str) if "data_uri" in data else np.full(n, ""))
+        all_ver.append(np.full(n, _batch_version(data)))
     if skipped_v1:
         print(f"{skipped_v1} adet v1 batch atlandi (incelemek icin dosya yolunu acikca ver).")
 
@@ -67,6 +74,10 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
     l_views = np.concatenate(all_l, axis=0)
     scalars = np.concatenate(all_s, axis=0)
     sdes = np.concatenate(all_sde, axis=0)
+    t0s = np.concatenate(all_t0).astype(np.float64)
+    sectors = np.concatenate(all_sector).astype(np.int16)
+    uris = np.concatenate(all_uri).astype(str)
+    versions = np.concatenate(all_ver).astype(str)
 
     with torch.no_grad():
         g_t = torch.tensor(g_views, dtype=torch.float32).unsqueeze(1)
@@ -100,6 +111,10 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
         scalars=scalars[keep][order],
         scores=scores[keep][order],
         sde=sdes[keep][order],
+        t0=t0s[keep][order],
+        sector=sectors[keep][order],
+        data_uri=uris[keep][order],
+        pipeline_version=versions[keep][order],
         rank=np.array(rank),
     )
     print(f"Triyaja hazir paket kaydedildi: {out_path}")
