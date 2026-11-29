@@ -51,7 +51,7 @@ flowchart TD
     G --> H[Keyboard Triage UI<br/>Right: Verify · Down: Reject · Up: Flag]
 ```
 
-- **Stage 1 — Nightly Cloud Filter (Automated):** Every night at 03:00 UTC (within a 35-minute runtime budget), GitHub Actions picks up where it left off (`data/cursor.txt`), downloads the next 300 stars in batches from MAST, masks flares (with a 10% max-mask guard), runs a duty-cycle-constrained Box Least Squares (BLS) search (`P <= 11 d`, `duration / P < 0.10`), applies two-pass transit-masked detrending, and logs every star's outcome to `data/scan_log.csv`. Only lightweight numeric vectors (`pipeline_version="v2"`, kilobytes, no raw FITS) are committed back to the repo.
+- **Stage 1 — Nightly Cloud Filter (Automated):** Scheduled nightly via GitHub Actions (cron `03:00 UTC`, typically executed later in the morning depending on GitHub's queue, within a 35-minute runtime budget covering ~230–300 stars/night). It picks up where it left off (`data/cursor.txt`), downloads one 2-minute SPOC sector per star in batches from MAST, masks flares (with a 10% max-mask guard), runs a duty-cycle-constrained Box Least Squares (BLS) search (`P <= 11 d`, `duration / P < 0.10`), applies two-pass transit-masked detrending, and logs every star's outcome to `data/scan_log.csv`. Only lightweight numeric vectors (`pipeline_version="v2"`, kilobytes, no raw FITS) are committed back to the repo.
 - **Stage 2 — Ranking & Local 1D CNN (`AstroNet1D`):** Candidates are ranked by **SDE** by default (`--rank sde|cnn`) while a compact dual-branch PyTorch 1D CNN also scores each candidate (full orbit + zoomed dip + 6 physical scalars) for side-by-side reference and upcoming v2 benchmarking.
 - **Stage 3 — Sunday Keyboard Review (`triage.py`):** A fast dark-mode window shows unreviewed v2 candidates one by one with both SDE and AI score. `Right` verifies, `Down` rejects, `Up` flags for ExoFOP-TESS follow-up, and `Left` undoes if I hit the wrong key.
 
@@ -68,6 +68,8 @@ I trained the model on **500 labeled NASA TESS stars** (`250` planet candidates,
 | Test Precision (Planet Candidates) | **81.5%** |
 | Avg. Score on Real Planets vs. False Alarms | **59.2% vs. 32.1%** |
 
+> **Field reality check:** That `81.5%` offline precision was measured on bright NASA TOI catalog stars (`PC` vs. `FP`) and did **not** transfer to noisy field data (`~16%` in Hunt #1, since v1 never trained on BLS noise peaks). Because of that, **v2 ranks candidates by SDE by default** and keeps the CNN score as a reference until v2 field negatives accumulate for a fair retraining benchmark. Also note the scientific ceiling of the current design: scanning a **single TESS sector** per star is great for independent, zero-cost recovery and verification, whereas discovering brand-new faint planets NASA missed generally requires multi-sector stitching.
+
 A few real bugs I hit and fixed along the way:
 - **Flattening window trap:** Early on I used `window_length=101` for 2-minute TESS data — which is only ~3.3 hours! That accidentally smoothed away real 2–6 hour planet transits. Increasing it to `501` (~16.7 hours) immediately jumped my unseen test AUC from `0.67` to `0.785`.
 - **Overfitting on small data:** My first CNN had ~140k parameters for a few hundred stars. Switching to a compact `16.4k`-parameter architecture with `AdaptiveAvgPool + AdaptiveMaxPool` closed the gap between validation and test scores.
@@ -77,7 +79,7 @@ A few real bugs I hit and fixed along the way:
 
 ## Field Log & First Real Recoveries
 
-On **Hunt #1 (2026-11-29)** — after scanning the first **925 stars** — the pipeline independently recovered **3 confirmed exoplanets** blind: **WASP-119 b**, **WASP-46 b**, and **WASP-112 b**, plus an unresolved non-TOI candidate (**`TIC 150101472`**). A post-mortem audit right afterward revealed that our v1 CNN was actually losing to a 2-line physics filter and that unmasked detrending was crushing transit depths by 28–63%. **Pipeline v2** fixed both on the same day: depth errors dropped to **5–8%** and **12 of 13 human-rejected false alarms** were eliminated automatically by physics alone.
+On **Hunt #1 (2026-11-29)** — after scanning the first **925 stars** — the pipeline independently recovered **3 confirmed exoplanets** blind: **WASP-119 b**, **WASP-46 b**, and **WASP-112 b**, plus an unresolved non-TOI candidate (**`TIC 150101472`**). A post-mortem audit right afterward revealed that our v1 CNN was actually losing to a 2-line physics filter and that unmasked detrending was crushing transit depths by 28–63%. **Pipeline v2** fixed both on the same day: depth errors on the three planets dropped to **5–8%**, and on a fresh out-of-sample test of **80 unseen stars**, false-alarm candidates dropped from **5 to 3** (with per-star outcomes now logged in `data/scan_log.csv`).
 
 Read the full Sunday-by-Sunday story (wins, bugs, audits, and fixes) in [docs/hunt_log.md](docs/hunt_log.md).
 

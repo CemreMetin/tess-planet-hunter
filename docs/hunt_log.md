@@ -85,9 +85,9 @@ Instead of waiting a week, we shipped Phase 1 immediately and re-tested on the e
 | **WASP-119 b** | `14,621 ppm` | `5,337 ppm` (`-63%`) | **`13,403 ppm` (`-8%`)**, SDE `13.9` | ✅ |
 | **WASP-112 b** | `16,196 ppm` | `11,724 ppm` (`-28%`) | **`15,433 ppm` (`-5%`)**, SDE `12.9` | ✅ |
 | **TOI-407.01 (APC)** | `4,990 ppm` | EB veto (`Z=3.41`) | Candidate, `8,171 ppm` (`+64%`) | ⚠️ Long-transit mask over-interpolation |
-| **TOI-7682.01** | `755 ppm` | Silent drop | Logged (`SDE 1.6` at true period in this sector) | ❌ Signal absent in sector, now observable |
+| **TOI-7682.01** | `755 ppm` | Silent drop | Signal absent in this sector (`SDE 1.6` at true period); v2 picked up a false noise peak at `P = 6.59 d` (now observable in `scan_log`) | ❌ |
 
-- **False-alarm drop:** The 62 Hunt #1 candidates shrank to **12** while keeping all 3 WASP planets and `TIC 150101472` (whose true un-crushed depth jumped from `1,000` to **`1,764 ppm`**). **12 of the 13 human-rejected false alarms were eliminated automatically** by physics alone.
+- **False-alarm drop (in-sample vs. out-of-sample):** On the original 62 Hunt #1 candidates, v2 shrank the list to **12** while keeping all 3 WASP planets and `TIC 150101472` (whose un-crushed depth jumped from `1,000` to **`1,764 ppm`**), eliminating 12 of the 13 human-rejected false alarms — though because those rules were designed after seeing Hunt #1, that number is only an in-sample sanity check. On a cleaner **out-of-sample test of 80 fresh unseen stars**, candidate volume dropped from **5** (all `P < 1 d` artifacts) to **3** (with remaining false alarms now concentrated in short-duration `SDE 7–8` peaks).
 - **Decision for Phase 2 (No AI for AI's sake):** Rather than burning 12 hours locally downloading 6,000 noise stars, we will switch Sunday triage to **SDE-first ranking** (with v2's ~3–4% candidate rate, weekly review stays tiny) and let the nightly GitHub Actions runs naturally accumulate clean v2 negatives in `scan_log.csv` + `triage_logs/` before training and benchmarking CNN v2 against SDE.
 
 ---
