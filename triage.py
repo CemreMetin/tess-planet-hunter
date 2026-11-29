@@ -76,9 +76,11 @@ class CandidateTriage:
         P, depth, Rp, Rstar, Teff, dur_h = self.scalars[self.idx]
         score = self.scores[self.idx]
         score_str = f"%{score * 100:.1f}" if np.isfinite(score) else "N/A"
+        sde = self.sdes[self.idx]
+        sde_str = f"{sde:.1f}" if np.isfinite(sde) else "N/A"
 
         self.hud.set_text(
-            f"TIC {tic} | AI Skor: {score_str} | P: {P:.3f}g | Sure: {dur_h:.2f}s | Derinlik: {depth * 1e6:.0f} ppm\n"
+            f"TIC {tic} | SDE: {sde_str} | AI Skor: {score_str} | P: {P:.3f}g | Sure: {dur_h:.2f}s | Derinlik: {depth * 1e6:.0f} ppm\n"
             f"Rp: {Rp:.2f} R_Jup | R*: {Rstar:.2f} R_Sun | Teff: {Teff:.0f} K | Ilerleme: {self.idx + 1}/{self.total}"
         )
 

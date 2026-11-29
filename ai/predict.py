@@ -1,17 +1,38 @@
 import os
-import sys
 import glob
+import argparse
 import datetime
 import numpy as np
+import pandas as pd
 import torch
 from ai.model import load_checkpoint, normalize_scalars
 
 PENDING_DIR = "pending_candidates"
+TRIAGE_DIR = "triage_logs"
 WEIGHTS_PATH = "ai/weights/astronet_tess.pt"
+PIPELINE_VERSION = "v2"
 
 
-def score_batches(npz_paths=None, threshold=0.40, weights_path=WEIGHTS_PATH):
-    if not npz_paths:
+def _batch_version(data):
+    return str(data["pipeline_version"]) if "pipeline_version" in data else "v1"
+
+
+def _triaged_tics(log_dir=TRIAGE_DIR):
+    seen = set()
+    for path in glob.glob(os.path.join(log_dir, "*_candidates.csv")):
+        seen.update(pd.read_csv(path, dtype={"tic_id": str})["tic_id"].tolist())
+    return seen
+
+
+def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGHTS_PATH):
+    """Adaylari siralar ve triyaj paketi yazar.
+
+    rank="sde": vetoyu gecen tum adaylar, SDE'ye gore (v2 CNN SDE'yi gecene kadar varsayilan).
+    rank="cnn": yalnizca CNN skoru >= threshold olanlar, skora gore.
+    CNN skoru her iki modda da hesaplanip triyaj ekraninda bilgi olarak gosterilir.
+    """
+    explicit = bool(npz_paths)
+    if not explicit:
         npz_paths = sorted(glob.glob(os.path.join(PENDING_DIR, "batch_*.npz")))
     if not npz_paths:
         print("Puanlanacak batch_*.npz dosyasi bulunamadi.")
@@ -20,46 +41,54 @@ def score_batches(npz_paths=None, threshold=0.40, weights_path=WEIGHTS_PATH):
     model, mean, scale = load_checkpoint(weights_path, map_location="cpu")
 
     all_tics, all_g, all_l, all_s, all_sde = [], [], [], [], []
+    skipped_v1 = 0
     for path in npz_paths:
         data = np.load(path, allow_pickle=True)
         if len(data["tic_ids"]) == 0:
+            continue
+        # v1 gorunumleri maskesiz detrending ile uretildi; acikca verilmedikce karistirma
+        if not explicit and _batch_version(data) != PIPELINE_VERSION:
+            skipped_v1 += 1
             continue
         all_tics.append(data["tic_ids"])
         all_g.append(data["global_views"])
         all_l.append(data["local_views"])
         all_s.append(data["scalars"])
-        if "sde" in data:
-            all_sde.append(data["sde"])
-        else:
-            all_sde.append(np.zeros(len(data["tic_ids"]), dtype=np.float32))
+        all_sde.append(data["sde"] if "sde" in data else np.zeros(len(data["tic_ids"]), dtype=np.float32))
+    if skipped_v1:
+        print(f"{skipped_v1} adet v1 batch atlandi (incelemek icin dosya yolunu acikca ver).")
 
     if not all_tics:
         print("Batch dosyalarinda aday bulunamadi.")
         return None
 
-    tic_ids = np.concatenate(all_tics)
+    tic_ids = np.concatenate(all_tics).astype(str)
     g_views = np.concatenate(all_g, axis=0)
     l_views = np.concatenate(all_l, axis=0)
     scalars = np.concatenate(all_s, axis=0)
     sdes = np.concatenate(all_sde, axis=0)
 
-    s_norm = normalize_scalars(scalars, mean, scale)
-
     with torch.no_grad():
         g_t = torch.tensor(g_views, dtype=torch.float32).unsqueeze(1)
         l_t = torch.tensor(l_views, dtype=torch.float32).unsqueeze(1)
-        s_t = torch.tensor(s_norm, dtype=torch.float32)
+        s_t = torch.tensor(normalize_scalars(scalars, mean, scale), dtype=torch.float32)
         scores = model(g_t, l_t, s_t).squeeze(-1).numpy().astype(np.float32)
 
-    keep = scores >= threshold
-    total = len(tic_ids)
-    kept = int(np.sum(keep))
-    print(f"Toplam {total} aday puanlandi | Esik (>={threshold:.2f}) gecen: {kept}")
+    # Onceki Pazarlarda karar verilen adaylari tekrar gosterme
+    keep = ~np.isin(tic_ids, list(_triaged_tics()))
+    n_triaged = int(np.sum(~keep))
+    if rank == "cnn":
+        keep &= scores >= threshold
+        order_key = scores
+    else:
+        order_key = sdes
 
+    kept = int(np.sum(keep))
+    print(f"Toplam {len(tic_ids)} aday | daha once triyajlanan: {n_triaged} | siralama: {rank} | triyaja giden: {kept}")
     if kept == 0:
         return None
 
-    order = np.argsort(-scores[keep])
+    order = np.argsort(-order_key[keep])
     out_stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
     out_path = os.path.join(PENDING_DIR, f"scored_{out_stamp}.npz")
 
@@ -71,6 +100,7 @@ def score_batches(npz_paths=None, threshold=0.40, weights_path=WEIGHTS_PATH):
         scalars=scalars[keep][order],
         scores=scores[keep][order],
         sde=sdes[keep][order],
+        rank=np.array(rank),
     )
     print(f"Triyaja hazir paket kaydedildi: {out_path}")
     print(f"Incelemek icin: python triage.py {out_path}")
@@ -78,5 +108,9 @@ def score_batches(npz_paths=None, threshold=0.40, weights_path=WEIGHTS_PATH):
 
 
 if __name__ == "__main__":
-    paths = sys.argv[1:] if len(sys.argv) > 1 else None
-    score_batches(paths)
+    parser = argparse.ArgumentParser(description="Adaylari siralayip triyaj paketi uretir")
+    parser.add_argument("paths", nargs="*", help="batch_*.npz dosyalari (varsayilan: tum v2 batch'leri)")
+    parser.add_argument("--rank", choices=["sde", "cnn"], default="sde")
+    parser.add_argument("--threshold", type=float, default=0.40, help="Yalnizca --rank cnn icin")
+    args = parser.parse_args()
+    score_batches(args.paths or None, rank=args.rank, threshold=args.threshold)

@@ -55,16 +55,41 @@ Going into this first Sunday, I genuinely didn't trust my own eyes to separate r
 
 ### AI & Pipeline Lessons Learned (Roadmap for v2)
 
-Today's failures were just as valuable as the 3 real planets:
+Today's failures were just as valuable as the 3 real planets — and right after Hunt #1, a deeper quantitative audit of all 62 raw candidates and all 925 scanned stars exposed several hard truths we didn't want to sweep under the rug:
 
-1. **The CNN is overconfident on noisy candidates with "nice" scalars:**
-   The top 6 highest-scored candidates (`84–94%`) were all low-SNR noise, while the 3 real Hot Jupiters scored `60–84%`. Because those noisy M-dwarf and solar-type stars had planet-like scalar numbers (`Rp ~ 0.1–0.2 R_Jup`, `P ~ 2–6 d`), the model leaned too heavily on the scalar branch and ignored how messy the light curves were.
-   - *What saved us:* Keeping a **High-Recall threshold (`0.40`)**. If we had set a strict `0.85` cutoff, we would have missed **all three real planets** and `TIC 150101472`.
-   - *Fix for v2:* Hard-negative mining — feed today's 13 rejected candidates (especially those `85–94%` false positives) back into the training set, and add an explicit **transit SNR / out-of-transit scatter** feature so the model can "feel" noise directly.
-2. **Detrending distortion on very deep transits:**
-   On deep `5,000–11,700 ppm` transits (`WASP-119 b`, `WASP-46 b`, `WASP-112 b`), `flatten(window_length=501)` slightly pulled up the baseline just outside ingress/egress (creating small "shoulders") and nudged the center of the transit floor slightly upward.
-   - *Fix for v2:* Two-pass **transit-masked detrending** — mask out the BLS transit window before running `flatten()` so the filter never bends the dip itself.
+#### Post-Mortem Audit: When a 2-Line Physics Filter Beat Our CNN
+
+1. **BLS found the 3 planets — the CNN actually buried them:**
+   - Out of 62 candidates that reached the CNN, **43 sat on the edges of the BLS duration grid** (`0.96 h` min or `4.8–5.28 h` max), many with short periods (`~0.5 d`) where a 5-hour dip covers 40% of the entire orbit — physically impossible for a planet.
+   - Applying a simple 2-line physical filter (`duration / period < 0.10` + not on the duration grid edge) and sorting by **SDE** put **WASP-119 b, WASP-46 b, WASP-112 b, and `TIC 150101472` directly in the Top 4**. Our CNN ranked those same planets 7th, 10th, and 17th behind 6 pure-noise false positives.
+   - *Root cause:* The CNN was trained only on NASA TOI `PC` vs. `FP` (real astrophysical signals: planets vs. eclipsing binaries). It had **never seen a BLS noise peak** during training, and it learned a shortcut ("small `Rp` = planet") that noise easily mimics.
+2. **Training–serving skew & systematic depth crushing (`-28%` to `-63%`):**
+   - `flatten(window_length=501)` didn't just leave small shoulders — it **crushed measured transit depths by 28% to 63%** compared to NASA catalog values (`WASP-46 b`: `10,938` vs. `18,961 ppm`; `WASP-119 b`: `5,337` vs. `14,621 ppm`; `WASP-112 b`: `11,724` vs. `16,196 ppm`). Even our seemingly close `WASP-112 b` radius (`1.16` vs. `1.19 R_Jup`) was partly a lucky cancellation with stellar radius.
+   - Meanwhile, `prepare_data.py` trained on clean catalog ephemerides, catalog `pl_rade`, brightest stars (`ORDER BY st_tmag ASC`), and no flare masking — a completely different distribution from `worker.py`.
+3. **Unmeasured recall (`3 / 5` known TOIs in range):**
+   - Cross-matching the 925 scanned stars against the NASA TOI catalog showed **5 detectable TOIs within `P <= 11 d`**. We caught 3 (the 3 deepest Hot Jupiters) and missed 2: `TOI-407.01` (`4,990 ppm`, rejected at the borderline `odd-even Z = 3.41` vs. `3.0` threshold) and `TOI-7682.01` (`755 ppm`, vanished silently because `worker.py` doesn't log per-star outcomes or download failures).
+4. **Inflated byproduct catalogs:**
+   - The 5,535 logged flares came from just **91 stars** (up to 657 "flares" in a single 27-day sector) because `N1=N2=N3=3` was too loose on pulsating/noisy stars — risking over-masking real transits.
+   - Several of the 47 "eclipsing binaries" were actually noise on giant stars or high-duty-cycle vetoes, so `eclipsing_binaries.csv` is more accurately a log of **vetoed signals**.
+
+#### v2 (Phase 1) Implemented & Benchmarked — Same Day
+
+Instead of waiting a week, we shipped Phase 1 immediately and re-tested on the exact same targets:
+
+- **What changed:** Duty-cycle constraint (`duration / period < 0.10`) baked directly into the BLS search loop, 5,000-step log-uniform period grid + 16-step log duration grid, grid-edge veto, two-pass transit-masked detrending (`±1.5 × duration`), tighter flare thresholds (`N1=4, N2=4, N3=5`) + 10% max masked-fraction guard, per-star `data/scan_log.csv`, a 35-minute runtime budget (which also explained why Nov 27 had no commit — it hit the 45-min CI timeout!), plus `scripts/check_known_targets.py` and `tests/test_injection.py`.
+- **Depth accuracy fixed:**
+
+| Target | NASA Catalog | v1 Pipeline | v2 Pipeline | Status |
+|---|---|---|---|---|
+| **WASP-46 b** | `18,961 ppm` | `10,938 ppm` (`-42%`) | **`17,927 ppm` (`-5%`)**, SDE `18.5` | ✅ |
+| **WASP-119 b** | `14,621 ppm` | `5,337 ppm` (`-63%`) | **`13,403 ppm` (`-8%`)**, SDE `13.9` | ✅ |
+| **WASP-112 b** | `16,196 ppm` | `11,724 ppm` (`-28%`) | **`15,433 ppm` (`-5%`)**, SDE `12.9` | ✅ |
+| **TOI-407.01 (APC)** | `4,990 ppm` | EB veto (`Z=3.41`) | Candidate, `8,171 ppm` (`+64%`) | ⚠️ Long-transit mask over-interpolation |
+| **TOI-7682.01** | `755 ppm` | Silent drop | Logged (`SDE 1.6` at true period in this sector) | ❌ Signal absent in sector, now observable |
+
+- **False-alarm drop:** The 62 Hunt #1 candidates shrank to **12** while keeping all 3 WASP planets and `TIC 150101472` (whose true un-crushed depth jumped from `1,000` to **`1,764 ppm`**). **12 of the 13 human-rejected false alarms were eliminated automatically** by physics alone.
+- **Decision for Phase 2 (No AI for AI's sake):** Rather than burning 12 hours locally downloading 6,000 noise stars, we will switch Sunday triage to **SDE-first ranking** (with v2's ~3–4% candidate rate, weekly review stays tiny) and let the nightly GitHub Actions runs naturally accumulate clean v2 negatives in `scan_log.csv` + `triage_logs/` before training and benchmarking CNN v2 against SDE.
 
 ---
 
-*Next Sunday target: ~2,100+ additional stars scanned, ExoFOP check on `TIC 150101472`, and collecting enough labeled hard negatives to train AstroNet1D v2.*
+*Next Sunday target: run v2 nightly autopilot, review candidates sorted by SDE, check `TIC 150101472` (`1,764 ppm`) on ExoFOP-TESS, and accumulate clean v2 negatives for a fair CNN v2 vs. SDE showdown.*

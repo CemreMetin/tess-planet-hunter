@@ -51,9 +51,9 @@ flowchart TD
     G --> H[Keyboard Triage UI<br/>Right: Verify · Down: Reject · Up: Flag]
 ```
 
-- **Stage 1 — Nightly Cloud Filter (Automated):** Every night at 03:00 UTC, GitHub Actions picks up where it left off (`data/cursor.txt`), downloads the next 300 stars in batches from MAST, masks flares, flattens stellar variability, runs Box Least Squares (BLS), and filters out obvious binary stars. Only lightweight numeric vectors (kilobytes, no images or raw FITS) are committed back to the repo.
-- **Stage 2 — Local 1D CNN (`AstroNet1D`):** Instead of turning light curves into 2D images, I treat them like EKG signals. A compact dual-branch PyTorch 1D CNN looks at both the full orbit (201 points), a zoomed-in view of the dip (61 points), and 6 physical properties of the star and transit, giving each candidate a 0–100% score.
-- **Stage 3 — Sunday Keyboard Review (`triage.py`):** A fast dark-mode window shows the top-scoring candidates one by one. `Right` verifies, `Down` rejects, `Up` flags for a closer look on ExoFOP-TESS, and `Left` undoes if I hit the wrong key.
+- **Stage 1 — Nightly Cloud Filter (Automated):** Every night at 03:00 UTC (within a 35-minute runtime budget), GitHub Actions picks up where it left off (`data/cursor.txt`), downloads the next 300 stars in batches from MAST, masks flares (with a 10% max-mask guard), runs a duty-cycle-constrained Box Least Squares (BLS) search (`P <= 11 d`, `duration / P < 0.10`), applies two-pass transit-masked detrending, and logs every star's outcome to `data/scan_log.csv`. Only lightweight numeric vectors (`pipeline_version="v2"`, kilobytes, no raw FITS) are committed back to the repo.
+- **Stage 2 — Ranking & Local 1D CNN (`AstroNet1D`):** Candidates are ranked by **SDE** by default (`--rank sde|cnn`) while a compact dual-branch PyTorch 1D CNN also scores each candidate (full orbit + zoomed dip + 6 physical scalars) for side-by-side reference and upcoming v2 benchmarking.
+- **Stage 3 — Sunday Keyboard Review (`triage.py`):** A fast dark-mode window shows unreviewed v2 candidates one by one with both SDE and AI score. `Right` verifies, `Down` rejects, `Up` flags for ExoFOP-TESS follow-up, and `Left` undoes if I hit the wrong key.
 
 ---
 
@@ -77,9 +77,9 @@ A few real bugs I hit and fixed along the way:
 
 ## Field Log & First Real Recoveries
 
-On **Hunt #1 (2026-11-29)** — after scanning the first **925 stars** (logging 5,535 flares and 47 eclipsing binaries) — the pipeline independently recovered **3 confirmed exoplanets** blind to 3-decimal period precision: **WASP-119 b** (`2.500 d`), **WASP-46 b** (`1.430 d`), and **WASP-112 b** (`3.035 d`), plus an unresolved non-TOI candidate (**`TIC 150101472`**) — along with plenty of honest AI mistakes and lessons for v2.
+On **Hunt #1 (2026-11-29)** — after scanning the first **925 stars** — the pipeline independently recovered **3 confirmed exoplanets** blind: **WASP-119 b**, **WASP-46 b**, and **WASP-112 b**, plus an unresolved non-TOI candidate (**`TIC 150101472`**). A post-mortem audit right afterward revealed that our v1 CNN was actually losing to a 2-line physics filter and that unmasked detrending was crushing transit depths by 28–63%. **Pipeline v2** fixed both on the same day: depth errors dropped to **5–8%** and **12 of 13 human-rejected false alarms** were eliminated automatically by physics alone.
 
-Read the full Sunday-by-Sunday story (wins, bugs, and failures) in [docs/hunt_log.md](docs/hunt_log.md).
+Read the full Sunday-by-Sunday story (wins, bugs, audits, and fixes) in [docs/hunt_log.md](docs/hunt_log.md).
 
 ---
 

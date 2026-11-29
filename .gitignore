@@ -12,3 +12,4 @@ data/tess_tce_splits.npz
 ai/weights/*.pt
 ai/reports/*.png
 docs/review_pages/
+pending_candidates/scored_*.npz
