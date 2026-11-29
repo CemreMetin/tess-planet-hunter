@@ -9,7 +9,7 @@
 
 I built **TESS Planet Hunter** after reading [Pavel Rabtsevich's story](https://www.reddit.com/r/ClaudeAI/comments/1wzw8zd/i_think_i_found_a_planet_nobody_knew_existed_i/) about hunting an undiscovered exoplanet in open NASA satellite data and getting hooked on the idea. At first I genuinely thought that if I found one, I'd get to name it after myself — turns out NASA and the IAU don't let you do that. I almost dropped the whole idea right there, but honestly, the thought of finding a real planet from my laptop was still way too cool to pass up.
 
-I didn't want a project that needed babysitting all week, so I decided to automate the search and only spend an hour or two on Sundays reviewing results. There was just one catch: I quickly realized that finding planets means reading hundreds of noisy star-brightness graphs — and I had no idea how to read a light curve yet. Instead of giving up or eyeballing raw noise, I automated *that* part too: a nightly GitHub Actions pipeline cleans and pre-filters 300 NASA TESS stars a day, a lightweight PyTorch 1D CNN scores the most planet-like dips, and a keyboard-driven dark-mode UI lets me review the top candidates in 15 minutes every Sunday.
+I didn't want a project that needed babysitting all week, so I decided to automate the search and only spend a quiet 15 minutes on Sunday reviewing results. There was just one catch: I quickly realized that finding planets means reading hundreds of noisy star-brightness graphs — and I had no idea how to read a light curve yet. Instead of giving up or eyeballing raw noise, I automated *that* part too: a nightly GitHub Actions pipeline cleans and pre-filters ~230–300 NASA TESS stars a day, physics-based signal ranking (backed by a lightweight PyTorch 1D CNN second opinion) surfaces the strongest planet-like dips, and a keyboard-driven dark-mode UI lets me review the top candidates in 15 minutes every Sunday.
 
 ### The Sunday Hunter Trilogy
 
@@ -22,13 +22,13 @@ I didn't want a project that needed babysitting all week, so I decided to automa
 ### My Twist on the Idea
 - **Zero-cost cloud autopilot:** Rather than running manual scans on my laptop, a stateless GitHub Actions job runs every night at 03:00 UTC and saves tiny compressed `.npz` vectors back to the repo.
 - **Flare-first cleaning & bonus datasets:** Stellar flares are detected and masked *before* the transit search so they don't drown out planet signals — and both flares (`flares.csv`) and eclipsing binaries (`eclipsing_binaries.csv`) are saved as byproducts instead of discarded.
-- **My own 1D CNN + keyboard triage:** Instead of manually inspecting raw plots, I trained a compact PyTorch 1D CNN on 500 labeled NASA TOI stars so my Sunday review only shows the cleanest, highest-scoring candidates.
+- **Physics-first ranking, 1D CNN second opinion & keyboard triage:** Instead of manually inspecting raw plots, survivors are ranked by transit signal strength (SDE), scored by a compact PyTorch 1D CNN trained on 500 labeled NASA TOI stars as a second opinion, and reviewed in a fast dark-mode keyboard UI.
 
 ---
 
 ## What It Looks For
 
-Every night, the pipeline downloads brightness recordings (light curves) of 300 stars observed by NASA's TESS space telescope and catches three things:
+Every night, the pipeline downloads brightness recordings (light curves) of ~230–300 stars observed by NASA's TESS space telescope and catches three things:
 
 1. **Exoplanet Candidates (Main Target):** When a planet crosses in front of its star, the star's light dips slightly at regular intervals, forming a clean, flat-bottomed **U-shaped** dip. These are saved as compact `.npz` files under `pending_candidates/`.
 2. **Stellar Flares (Byproduct):** Sudden magnetic explosions on stars that spike in seconds and fade over hours. I detect and cut these out *first* (using `AltaiPony`) so they don't ruin the planet search, and log them to `data/flares.csv`.
@@ -42,18 +42,18 @@ Saving raw NASA FITS files in Git would blow up the repo in days, and feeding no
 
 ```mermaid
 flowchart TD
-    A[10,000 TESS Stars<br/>data/tic_queue.txt] --> B[Nightly GitHub Actions<br/>300 Stars / Night]
+    A[10,000 TESS Stars<br/>data/tic_queue.txt] --> B[Nightly GitHub Actions<br/>~230-300 Stars / Night]
     B --> C[Remove Stellar Flares<br/>AltaiPony -> flares.csv]
     C --> D[Search Periodic Dips<br/>Box Least Squares + Veto Checks]
     D -->|Binary Stars| E[data/eclipsing_binaries.csv]
     D -->|Planet Candidates| F[Tiny Compressed Vectors<br/>pending_candidates/batch_*.npz]
-    F --> G[Sunday Local AI Scoring<br/>PyTorch 1D CNN]
+    F --> G[Sunday Local Ranking & Scoring<br/>SDE Ranking + PyTorch 1D CNN]
     G --> H[Keyboard Triage UI<br/>Right: Verify · Down: Reject · Up: Flag]
 ```
 
-- **Stage 1 — Nightly Cloud Filter (Automated):** Scheduled nightly via GitHub Actions (cron `03:00 UTC`, typically executed later in the morning depending on GitHub's queue, within a 35-minute runtime budget covering ~230–300 stars/night). It picks up where it left off (`data/cursor.txt`), downloads one 2-minute SPOC sector per star in batches from MAST, masks flares (with a 10% max-mask guard), runs a duty-cycle-constrained Box Least Squares (BLS) search (`P <= 11 d`, `duration / P < 0.10`), applies two-pass transit-masked detrending, and logs every star's outcome to `data/scan_log.csv`. Only lightweight numeric vectors (`pipeline_version="v2"`, kilobytes, no raw FITS) are committed back to the repo.
-- **Stage 2 — Ranking & Local 1D CNN (`AstroNet1D`):** Candidates are ranked by **SDE** by default (`--rank sde|cnn`) while a compact dual-branch PyTorch 1D CNN also scores each candidate (full orbit + zoomed dip + 6 physical scalars) for side-by-side reference and upcoming v2 benchmarking.
-- **Stage 3 — Sunday Keyboard Review (`triage.py`):** A fast dark-mode window shows unreviewed v2 candidates one by one with both SDE and AI score. `Right` verifies, `Down` rejects, `Up` flags for ExoFOP-TESS follow-up, and `Left` undoes if I hit the wrong key.
+- **Stage 1 — Nightly Cloud Filter (Automated):** Every night GitHub Actions picks up where it left off in the star queue (`data/cursor.txt`), downloads one TESS sector for each of the next ~230–300 stars, cuts out flares, and searches for repeating dips. Every star's outcome goes into `data/scan_log.csv`, and only the few-kilobyte vectors of the survivors are committed back, never the raw FITS files. *Under the hood: scheduled for 03:00 UTC (GitHub's queue usually starts it later) with a 35-minute budget; flares masked up to 10% of the curve; Box Least Squares limited to `P <= 11 d` and `duration / P < 0.10`; two-pass transit-masked detrending.*
+- **Stage 2 — Ranking & Local 1D CNN (`AstroNet1D`):** Candidates are ranked by signal strength (**SDE**) by default. My small PyTorch CNN scores each one too, but for now its score is shown only as a second opinion, until it earns its place back (see the reality check below).
+- **Stage 3 — Sunday Keyboard Review (`triage.py`):** A fast dark-mode window shows unreviewed candidates one by one with both SDE and AI score. `Right` verifies, `Down` rejects (or `1`–`5` to tag a quick reason), `Up` flags for ExoFOP-TESS follow-up, and `Left` undoes if I hit the wrong key.
 
 ---
 
@@ -68,7 +68,7 @@ I trained the model on **500 labeled NASA TESS stars** (`250` planet candidates,
 | Test Precision (Planet Candidates) | **81.5%** |
 | Avg. Score on Real Planets vs. False Alarms | **59.2% vs. 32.1%** |
 
-> **Field reality check:** That `81.5%` offline precision was measured on bright NASA TOI catalog stars (`PC` vs. `FP`) and did **not** transfer to noisy field data (`~16%` in Hunt #1, since v1 never trained on BLS noise peaks). Because of that, **v2 ranks candidates by SDE by default** and keeps the CNN score as a reference until v2 field negatives accumulate for a fair retraining benchmark. Also note the scientific ceiling of the current design: scanning a **single TESS sector** per star is great for independent, zero-cost recovery and verification, whereas discovering brand-new faint planets NASA missed generally requires multi-sector stitching.
+> **Field reality check:** That `81.5%` offline precision was measured on bright NASA TOI catalog stars (`PC` vs. `FP`) and did **not** transfer to noisy field data (`~16%` in Hunt #1, since the initial v1 model never trained on BLS noise peaks). Because of that, the pipeline now **ranks candidates by SDE by default** and keeps the CNN score as a reference until enough field negatives accumulate for a fair retraining benchmark. Also note the scientific ceiling of the current design: scanning a **single TESS sector** per star is great for independent, zero-cost recovery and verification, whereas discovering brand-new faint planets NASA missed generally requires multi-sector stitching.
 
 A few real bugs I hit and fixed along the way:
 - **Flattening window trap:** Early on I used `window_length=101` for 2-minute TESS data — which is only ~3.3 hours! That accidentally smoothed away real 2–6 hour planet transits. Increasing it to `501` (~16.7 hours) immediately jumped my unseen test AUC from `0.67` to `0.785`.
@@ -79,7 +79,7 @@ A few real bugs I hit and fixed along the way:
 
 ## Field Log & First Real Recoveries
 
-On **Hunt #1 (2026-11-29)** — after scanning the first **925 stars** — the pipeline independently recovered **3 confirmed exoplanets** blind: **WASP-119 b**, **WASP-46 b**, and **WASP-112 b**, plus an unresolved non-TOI candidate (**`TIC 150101472`**). A post-mortem audit right afterward revealed that our v1 CNN was actually losing to a 2-line physics filter and that unmasked detrending was crushing transit depths by 28–63%. **Pipeline v2** fixed both on the same day: depth errors on the three planets dropped to **5–8%**, and on a fresh out-of-sample test of **80 unseen stars**, false-alarm candidates dropped from **5 to 3** (with per-star outcomes now logged in `data/scan_log.csv`).
+On **Hunt #1 (2026-11-29)** — after scanning the first **925 stars** — the pipeline independently recovered **3 confirmed exoplanets** blind: **WASP-119 b**, **WASP-46 b**, and **WASP-112 b**, plus an unresolved non-TOI candidate (**`TIC 150101472`**). A post-mortem audit right afterward revealed that my v1 CNN was actually losing to a 2-line physics filter and that unmasked detrending was crushing transit depths by 28–63%. **Pipeline v2** fixed both on the same day: depth errors on the three planets dropped to **5–8%**, and on a fresh out-of-sample test of **80 unseen stars**, false-alarm candidates dropped from **5 to 3** (with per-star outcomes now logged in `data/scan_log.csv`).
 
 Read the full Sunday-by-Sunday story (wins, bugs, audits, and fixes) in [docs/hunt_log.md](docs/hunt_log.md).
 
@@ -140,6 +140,7 @@ python triage.py
 ├── pipeline/
 │   ├── preprocessing.py                 # Fast batch MAST downloader & view binning
 │   ├── vetos.py                         # Odd-even, radius & secondary eclipse filters
+│   ├── injection.py                     # Flux-level transit injection completeness checks
 │   └── worker.py                        # Nightly scanner (AltaiPony + BLS)
 ├── ai/
 │   ├── prepare_data.py                  # NASA TOI training dataset builder
@@ -148,9 +149,15 @@ python triage.py
 │   ├── train.py                         # Train/val/test trainer + scaler export
 │   ├── evaluate.py                      # Unseen test evaluation & confusion matrix
 │   ├── curves.py                        # ROC & Precision-Recall curve plots
-│   └── predict.py                       # Scores nightly batches for triage
+│   └── predict.py                       # Ranks & scores nightly batches for triage
+├── vetting/                             # Deeper single-candidate checks (centroid, Gaia neighbors, multi-sector) -> dossier
 ├── scripts/
-│   └── build_queue.py                   # Generates data/tic_queue.txt from MAST
+│   ├── build_queue.py                   # Generates data/tic_queue.txt from MAST
+│   ├── check_known_targets.py           # Re-runs the worker on known planets (regression / recall check)
+│   ├── export_candidates_grid.py        # Exports a contact-sheet grid figure of candidates
+│   └── make_cheat_sheet.py              # Generates docs/triage_cheat_sheet.png
+├── docs/hunt_log.md                     # Sunday-by-Sunday field log
+├── tests/                               # Offline tests (injection, vetting, predict)
 ├── triage.py                            # Dark-mode keyboard candidate reviewer
 ├── requirements.txt                     # Local environment (PyTorch + Astronomy)
 └── requirements-worker.txt              # Lightweight CI environment (no PyTorch)
