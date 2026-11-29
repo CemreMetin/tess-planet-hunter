@@ -92,4 +92,33 @@ Instead of waiting a week, we shipped Phase 1 immediately and re-tested on the e
 
 ---
 
-*Next Sunday target: run v2 nightly autopilot, review candidates sorted by SDE, check `TIC 150101472` (`1,764 ppm`) on ExoFOP-TESS, and accumulate clean v2 negatives for a fair CNN v2 vs. SDE showdown.*
+### First Live v2 Cloud Run — 2026-11-29 (Observability Pays Off on Day 1)
+
+Right after pushing v2, we triggered a live GitHub Actions run (`cursor`: `925 → 1,225`) and inspected the very first `data/scan_log.csv`:
+
+- **What worked in production:**
+  - `AltaiPony` ran cleanly in CI (zero `no_altaipony` fallbacks) and logged only **21 flares** instead of thousands of false spikes.
+  - The 10% flare-mask guard triggered on **TX Reticuli** (`TIC 38587180`), skipping 287 false flare triggers that would have wiped out **52%** of the light curve.
+  - Only **3 candidates** came out of the 100 successfully queried stars (`batch_20261129_0956.npz`), all 3 triaged and logged cleanly as our first v2 negatives.
+  - Funny bonus for our CNN: while SDE ranked two fast-pulsating stars #1 and #3 (`SDE 10.72` and `7.46`), our existing CNN scored them **`4.9%`** and **`2.8%`** — it recognized sine-wave pulsators instantly.
+- **Hidden bug caught immediately by `scan_log.csv`:**
+  - Stars `#1–#200` (MAST chunks 0 and 1) **all** returned `no_spoc_url` (`200/300` lost!), while stars `#201–#300` (chunk 2) succeeded `100/100`.
+  - *Root cause:* `fetch_spoc_urls(..., chunk_size=100)` with `Observations.TIMEOUT = 30` was timing out on 100-star MAST queries and silently dropping entire chunks. Without `scan_log.csv`, we would have been throwing away two-thirds of every nightly run without ever knowing.
+  - *Fix shipped immediately:* Reduced `chunk_size` to `25`, raised `TIMEOUT` to `60s`, and added 3-attempt retry with backoff in `pipeline/preprocessing.py`.
+
+---
+
+## Cosmic Curiosities — Weird Stars Found Along the Way
+
+Not every interesting signal is a planet — half the fun of scanning raw space-telescope data is stumbling across strange stars in the wild:
+
+| TIC ID | Common Name | What It Actually Is | How It Showed Up in Our Pipeline |
+|---|---|---|---|
+| `TIC 38587180` | **TX Reticuli** | Fast-pulsating $\delta$ Scuti / $\gamma$ Doradus star ("breathing" every ~2.5 h) | Triggered 287 false flares (`52%` of data — caught by our v2 mask guard!); BLS latched onto its 5× harmonic (`P = 0.519 d`), producing 5 crisp sine waves in the Global view (`CNN: 2.8%`). |
+| `TIC 350764481` | — | Fast rhythmic pulsator ("breathing" every ~3.65 h) | Top SDE hit of the first v2 run (`SDE 10.72`, `9,900 ppm`), folded into 5 textbook sine waves at its 5× harmonic (`P = 0.762 d`, `CNN: 4.9%`). |
+| `TIC 232073492` | — | Rotating heavily spotted star / contact binary | Looked like a deep dip zoomed in (`5,266 ppm`), until the Global view revealed one smooth continuous sine wave across the entire `0.597 d` orbit. |
+| `TIC 167754523` | **TOI-409.01** | Cataloged background eclipsing binary (EB) | Resurfaced as a noisy `183 ppm` dip in v2's first live run. |
+
+---
+
+*Next Sunday target: verify full 300/300 MAST fetch rate after the chunk-size fix, check `TIC 150101472` (`1,764 ppm`) on ExoFOP-TESS, and keep growing our v2 field dataset.*

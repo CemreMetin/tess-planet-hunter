@@ -1,37 +1,44 @@
 import os
+import time
 import tempfile
 import requests
 import numpy as np
 import lightkurve as lk
 from astroquery.mast import Observations
 
-Observations.TIMEOUT = 30
+Observations.TIMEOUT = 60
 MAST_DOWNLOAD_URL = "https://mast.stsci.edu/api/v0.1/Download/file"
 
 
-def fetch_spoc_urls(tic_ids, chunk_size=100):
-    """TIC listesi icin MAST'tan toplu halde SPOC *_lc.fits URL'lerini ceker (cok hizli, name-lookup yok)."""
+def fetch_spoc_urls(tic_ids, chunk_size=25, max_retries=3):
+    """TIC listesi icin MAST'tan toplu halde SPOC *_lc.fits URL'lerini ceker (kucuk parca + retry)."""
     url_map = {}
     tic_strs = [str(t).strip() for t in tic_ids]
 
     for i in range(0, len(tic_strs), chunk_size):
         chunk = tic_strs[i : i + chunk_size]
-        try:
-            obs = Observations.query_criteria(
-                obs_collection="TESS",
-                provenance_name="SPOC",
-                dataproduct_type="timeseries",
-                target_name=chunk,
-            )
-            if len(obs) == 0:
-                continue
-            for row in obs:
-                tic = str(row["target_name"]).strip().lstrip("0")
-                data_url = str(row["dataURL"]) if row["dataURL"] else ""
-                if tic and tic not in url_map and data_url.endswith("_lc.fits"):
-                    url_map[tic] = data_url
-        except Exception as e:
-            print(f"MAST toplu sorgu uyarisi (parca {i}): {e}")
+        obs = None
+        for attempt in range(1, max_retries + 1):
+            try:
+                obs = Observations.query_criteria(
+                    obs_collection="TESS",
+                    provenance_name="SPOC",
+                    dataproduct_type="timeseries",
+                    target_name=chunk,
+                )
+                break
+            except Exception as e:
+                print(f"MAST toplu sorgu uyarisi (parca {i}, deneme {attempt}/{max_retries}): {e}")
+                if attempt < max_retries:
+                    time.sleep(2 * attempt)
+
+        if obs is None or len(obs) == 0:
+            continue
+        for row in obs:
+            tic = str(row["target_name"]).strip().lstrip("0")
+            data_url = str(row["dataURL"]) if row["dataURL"] else ""
+            if tic and tic not in url_map and data_url.endswith("_lc.fits"):
+                url_map[tic] = data_url
 
     return url_map
 
