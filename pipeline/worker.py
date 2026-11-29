@@ -8,6 +8,7 @@ import pandas as pd
 from astropy.timeseries import BoxLeastSquares
 from pipeline.vetos import run_analytical_vetos, MAX_DUTY_CYCLE
 from pipeline.preprocessing import get_binned_views, fetch_spoc_urls, download_lightcurve_from_uri
+from pipeline.injection import is_injection_target, run_injections, INJECTION_LOG_COLUMNS, INJECTION_MIN_REMAINING_SEC
 
 try:
     from altaipony.flarelc import FlareLightCurve
@@ -32,7 +33,7 @@ FLATTEN_WINDOW = 501  # Kadans sayisi; 2 dk kadansta ~16.7 saat
 PIPELINE_VERSION = "v2"  # batch npz'e yazilir: v1 (maskesiz detrending) gorunumleri egitimde karismasin
 
 SCAN_LOG_COLUMNS = [
-    "tic_id", "status", "sde", "period", "t0", "duration_h", "depth_ppm", "sector",
+    "tic_id", "status", "sde", "period", "t0", "duration_h", "depth_ppm", "sector", "has_spoc_dv",
     "n_points", "noise_ppm", "data_uri", "pipeline_version", "run_utc", "reason",
 ]
 
@@ -209,7 +210,7 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
     g_view, l_view = get_binned_views(t, f, p_best, t0_best, dur_best)
     out.update(
         status="candidate",
-        reason=";".join(notes + [f"rp={metrics['rp']:.2f}RJ"]),
+        reason=";".join(notes + [f"rp={metrics['rp']:.2f}RJ", metrics["puls_note"]]),
         g_view=g_view,
         l_view=l_view,
         scalars=[p_best, metrics["depth"], metrics["rp"], r_star, teff, dur_best * 24.0],
@@ -229,10 +230,10 @@ def migrate_csv_columns(path, columns):
     df.reindex(columns=list(columns) + [c for c in df.columns if c not in columns], fill_value="").to_csv(path, index=False)
 
 
-def _append_scan_log(path, row):
+def _append_csv(path, row, columns):
     write_header = not os.path.exists(path) or os.path.getsize(path) == 0
     with open(path, "a", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=SCAN_LOG_COLUMNS, extrasaction="ignore", restval="")
+        w = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore", restval="")
         if write_header:
             w.writeheader()
         w.writerow(row)
@@ -249,6 +250,7 @@ def process_batch(batch_size=None):
     flares_csv = os.path.join(DATA_DIR, "flares.csv")
     eb_csv = os.path.join(DATA_DIR, "eclipsing_binaries.csv")
     scan_log = os.path.join(DATA_DIR, "scan_log.csv")
+    injection_log = os.path.join(DATA_DIR, "injection_log.csv")
 
     start_idx = int(open(cursor_file).read().strip()) if os.path.exists(cursor_file) else 0
     if not os.path.exists(queue_file):
@@ -263,16 +265,18 @@ def process_batch(batch_size=None):
         return
 
     migrate_csv_columns(scan_log, SCAN_LOG_COLUMNS)
+    migrate_csv_columns(injection_log, INJECTION_LOG_COLUMNS)
     run_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
     print(f"MAST'tan {len(batch_tics)} hedef icin SPOC FITS adresleri toplu cekiliyor...")
-    url_map = fetch_spoc_urls(batch_tics)
-    print(f"Indirilecek SPOC hedef sayisi: {len(url_map)}")
+    url_map, dv_tics = fetch_spoc_urls(batch_tics)
+    print(f"Indirilecek SPOC hedef sayisi: {len(url_map)} | SPOC DV (TCE) gorulen: {len(dv_tics)}")
 
     collected_tics, collected_g, collected_l, collected_scalars, collected_sde = [], [], [], [], []
-    collected_t0, collected_sector, collected_uri = [], [], []
+    collected_t0, collected_sector, collected_uri, collected_dv = [], [], [], []
     status_counts = {}
     n_done = 0
+    n_injected = 0
 
     for tic_str in batch_tics:
         if time.monotonic() - started > MAX_RUNTIME_SEC:
@@ -280,6 +284,7 @@ def process_batch(batch_size=None):
             break
         n_done += 1
 
+        lc = None
         data_uri = url_map.get(tic_str)
         if not data_uri:
             row = {"tic_id": tic_str, "status": "no_spoc_url"}
@@ -302,14 +307,30 @@ def process_batch(batch_size=None):
             collected_t0.append(row["t0"])
             collected_sector.append(row["sector"] if row["sector"] != "" else -1)
             collected_uri.append(data_uri)
+            collected_dv.append(tic_str in dv_tics)
             print(f"[ADAY] TIC {tic_str} | P={row['period']:.3f}g | SDE={row['sde']:.1f} | {row['reason']}")
         if "eb_row" in row:
             write_header = not os.path.exists(eb_csv) or os.path.getsize(eb_csv) == 0
             pd.DataFrame([row["eb_row"]]).to_csv(eb_csv, mode="a", header=write_header, index=False)
 
-        row.update(data_uri=data_uri or "", pipeline_version=PIPELINE_VERSION, run_utc=run_utc)
-        _append_scan_log(scan_log, row)
+        row.update(data_uri=data_uri or "", has_spoc_dv=tic_str in dv_tics, pipeline_version=PIPELINE_VERSION, run_utc=run_utc)
+        _append_csv(scan_log, row, SCAN_LOG_COLUMNS)
         status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
+
+        # FLTI: yalnizca injection_log.csv'ye yazar; gercek tarama dosyalarina ve sayaclara dokunmaz
+        if lc is not None and is_injection_target(tic_str) and "n_points" in row:
+            deadline = started + MAX_RUNTIME_SEC - INJECTION_MIN_REMAINING_SEC
+            try:
+                inj_rows = run_injections(lc, tic_str, row, deadline=deadline)
+            except Exception as e:  # olcum altyapisi gercek taramayi asla durdurmamali
+                print(f"FLTI uyarisi TIC {tic_str}: {type(e).__name__}: {e}")
+                inj_rows = []
+            for inj_row in inj_rows:
+                inj_row.update(pipeline_version=PIPELINE_VERSION, run_utc=run_utc)
+                _append_csv(injection_log, inj_row, INJECTION_LOG_COLUMNS)
+                n_injected += 1
+        lc = None
+        gc.collect()
 
     if collected_tics:
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M")
@@ -324,11 +345,13 @@ def process_batch(batch_size=None):
             t0=np.array(collected_t0, dtype=np.float64),  # BTJD; float32 ~10 s cozunurluk kaybeder
             sector=np.array(collected_sector, dtype=np.int16),
             data_uri=np.array(collected_uri),
+            has_spoc_dv=np.array(collected_dv, dtype=bool),
             pipeline_version=np.array(PIPELINE_VERSION),
         )
         print(f"Kaydedildi: {out_npz} ({len(collected_tics)} aday)")
 
     print("Durum ozeti:", ", ".join(f"{k}={v}" for k, v in sorted(status_counts.items())))
+    print(f"FLTI enjeksiyonu: {n_injected}")
 
     with open(cursor_file, "w") as f_cur:
         f_cur.write(str(start_idx + n_done))

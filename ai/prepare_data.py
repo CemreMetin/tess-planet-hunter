@@ -56,7 +56,7 @@ def build_training_dataset(limit_per_class=150):
 
     candidate_tics = [str(int(t)) for t in table["tid"].tolist()]
     print(f"MAST'tan {len(candidate_tics)} aday icin SPOC FITS adresleri toplu cekiliyor...")
-    url_map = fetch_spoc_urls(candidate_tics, chunk_size=100)
+    url_map, _ = fetch_spoc_urls(candidate_tics, chunk_size=100)
     print(f"SPOC verisi bulunan aday sayisi: {len(url_map)}")
 
     global_list, local_list, scalar_list, labels_list, tic_list = [], [], [], [], []

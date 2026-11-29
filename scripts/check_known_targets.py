@@ -10,7 +10,7 @@ from pipeline.worker import analyze_lightcurve, SCAN_LOG_COLUMNS, HAS_ALTAIPONY
 
 
 def check_targets(tic_ids):
-    url_map = fetch_spoc_urls(tic_ids)
+    url_map, dv_tics = fetch_spoc_urls(tic_ids)
     rows = []
     for tic in tic_ids:
         started = time.monotonic()
@@ -23,6 +23,7 @@ def check_targets(tic_ids):
                 row["sector_file"] = uri.rsplit("/", 1)[-1]
             except Exception as e:
                 row = {"tic_id": tic, "status": "error", "reason": f"{type(e).__name__}: {e}"[:200]}
+        row["has_spoc_dv"] = tic in dv_tics
         row["sec"] = round(time.monotonic() - started, 1)
         rows.append({k: row.get(k) for k in SCAN_LOG_COLUMNS + ["sector_file", "sec"]})
     return pd.DataFrame(rows)

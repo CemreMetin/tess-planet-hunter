@@ -8,14 +8,17 @@ from astroquery.mast import Observations
 
 Observations.TIMEOUT = 60
 MAST_DOWNLOAD_URL = "https://mast.stsci.edu/api/v0.1/Download/file"
+DV_SUFFIXES = ("_dvt.fits", "_dvr.xml", "_dvr.pdf", "_dvs.pdf", "_dvm.pdf")
 
 
 def fetch_spoc_urls(tic_ids, chunk_size=25, max_retries=3):
     """TIC listesi icin MAST'tan toplu halde SPOC *_lc.fits URL'lerini ceker (kucuk parca + retry).
 
     Her TIC icin en erken sektorun 120 s dosyasi secilir (deterministik).
+    Doner: (url_map, dv_tics) — dv_tics: ayni yanitta SPOC DV urunu (TCE) gorulen TIC'ler (ek sorgu yok).
     """
     best = {}  # tic -> (sektor, dataURL)
+    dv_tics = set()
     tic_strs = [str(t).strip() for t in tic_ids]
 
     for i in range(0, len(tic_strs), chunk_size):
@@ -40,6 +43,8 @@ def fetch_spoc_urls(tic_ids, chunk_size=25, max_retries=3):
         for row in obs:
             tic = str(row["target_name"]).strip().lstrip("0")
             data_url = str(row["dataURL"]) if row["dataURL"] else ""
+            if tic and data_url.endswith(DV_SUFFIXES):
+                dv_tics.add(tic)
             # "_lc.fits" = 120 s SPOC; 20 s urunler "-a_fast-lc.fits", DV raporlari "_dvt.fits" ile biter
             if not tic or not data_url.endswith("_lc.fits"):
                 continue
@@ -49,11 +54,22 @@ def fetch_spoc_urls(tic_ids, chunk_size=25, max_retries=3):
             if tic not in best or key < best[tic]:
                 best[tic] = key
 
-    return {tic: key[1] for tic, key in best.items()}
+    return {tic: key[1] for tic, key in best.items()}, dv_tics
+
+
+def clean_lightcurve(lc):
+    """Sonlu time/flux ve flux_err > 0 olan kadanslari tutar (kalite maskesi okuma sirasinda uygulanir)."""
+    t = np.asarray(lc.time.value, dtype=np.float64)
+    f = np.asarray(lc.flux.value, dtype=np.float64)
+    e = np.asarray(lc.flux_err.value, dtype=np.float64)
+    return lc[np.isfinite(t) & np.isfinite(f) & np.isfinite(e) & (e > 0)]
 
 
 def download_lightcurve_from_uri(data_uri, timeout=25):
-    """Tek bir MAST FITS dosyasini kisa timeout ile indirip LightCurve olarak okur ve gecici dosyayi siler."""
+    """Tek bir MAST FITS dosyasini kisa timeout ile indirip LightCurve olarak okur ve gecici dosyayi siler.
+
+    quality_bitmask="hard": momentum dump (bit 6) ve sacilan isik (bit 13) dahil supheli kadanslar atilir.
+    """
     resp = requests.get(MAST_DOWNLOAD_URL, params={"uri": data_uri}, timeout=timeout)
     resp.raise_for_status()
 
@@ -61,8 +77,7 @@ def download_lightcurve_from_uri(data_uri, timeout=25):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(resp.content)
-        lc = lk.read(tmp_path)
-        return lc
+        return clean_lightcurve(lk.read(tmp_path, quality_bitmask="hard"))
     finally:
         if os.path.exists(tmp_path):
             try:
