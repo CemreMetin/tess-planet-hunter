@@ -4,7 +4,9 @@ import tempfile
 import time
 import numpy as np
 import lightkurve as lk
+from wotan import flatten as wotan_flatten
 from pipeline.worker import analyze_lightcurve
+from pipeline.vetos import run_analytical_vetos, dmm_check
 from pipeline.injection import (
     INJECTION_LOG_COLUMNS, is_injection_target, limb_darkening, match_ephemeris, run_injections,
     supersample_factor, transit_durations, transit_model,
@@ -90,6 +92,89 @@ def test_injection_respects_deadline():
     assert run_injections(_synthetic_lc(6), "100", {}, deadline=time.monotonic() - 1) == []
 
 
+def _flat_arrays(seed, period, t0, dur, depth, noise=1e-3, span=(2000.0, 2027.0), gaps=()):
+    """Duzlestirilmis (vetolara giden) akis: beyaz gurultu + kutu gecis, istege bagli veri bosluklari."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(span[0], span[1], 2.0 / 1440.0)
+    for a, b in gaps:
+        t = t[(t < a) | (t > b)]
+    f = 1.0 + rng.normal(0, noise, t.size)
+    f[np.abs(((t - t0 + 0.5 * period) % period) - 0.5 * period) < dur / 2] -= depth
+    return t, f
+
+
+def test_wotan_biweight_mask_protects_long_transit():
+    # Sig (2 sigma) gecis: biweight derin gecisi zaten aykiri sayip dislar, maske farki sig sinyalde gorunur
+    t, f = _flat_arrays(7, 4.0, 2001.3, 5.0 / 24, 0.002, noise=1e-3)
+    in_tr = np.abs(((t - 2001.3 + 2.0) % 4.0) - 2.0) < 2.0 / 24
+    mask = np.abs(((t - 2001.3 + 2.0) % 4.0) - 2.0) < 1.5 * 5.0 / 24  # worker ile ayni: 3 x sure
+    kw = dict(method="biweight", window_length=0.8, break_tolerance=0.5, edge_cutoff=0.25, cval=5.0, return_trend=True)
+    _, trend_free = wotan_flatten(t, f, **kw)
+    _, trend_masked = wotan_flatten(t, f, mask=mask, **kw)
+    ok = in_tr & np.isfinite(trend_free) & np.isfinite(trend_masked)
+    assert 1.0 - np.median(trend_free[ok]) > 0.15 * 0.002  # maskesiz: trend gecise coker (~%20 derinlik kaybi)
+    assert abs(1.0 - np.median(trend_masked[ok])) < 0.05 * 0.002  # maskeli: taban korunur
+
+
+def test_long_transit_depth_accuracy():
+    # 5 saatlik gecis: v2 savgol (16.7 s pencere) burada long_transit_mask veriyordu
+    row = analyze_lightcurve(_synthetic_lc(8, transit=(4.0, 2001.3, 5.0 / 24, 0.005)), "long")
+    assert row["status"] == "candidate", row
+    assert abs(row["depth_ppm"] - 5000) / 5000 < 0.10, row
+    assert "long_transit_mask" not in row["reason"], row
+
+
+def test_veto_gap():
+    period, t0, dur = 3.0, 2001.0, 0.1
+    tcs = t0 + period * np.arange(9)
+    gaps = [(tc + 0.08, tc + 0.6) for tc in tcs]  # her gecisin hemen ardinda >= 0.3 g bosluk
+    t, f = _flat_arrays(30, period, t0, dur, 0.005, gaps=gaps)
+    passed, reason, m = run_analytical_vetos(t, f, period, t0, dur, 1.0)
+    assert not passed and m["veto"] == "gap", (reason, m)
+
+
+def test_dmm_catches_single_event_and_spares_shallow_planet():
+    rng = np.random.default_rng(0)
+    errs = np.full(8, 1.2e-4)
+    single = rng.normal(0, 1.2e-4, 8)
+    single[3] = 0.01
+    assert dmm_check(single, errs)[0]
+    # TIC 260003140 inj 2 benzeri: 256 ppm, 34 gecis, gecis basina SNR ~2.2 -> max/medyan dogal olarak > 1.5
+    err = 256e-6 / 2.2
+    vetoed = sum(dmm_check(256e-6 + rng.normal(0, err, 34), np.full(34, err))[0] for _ in range(500))
+    assert vetoed == 0, vetoed
+
+
+def test_dmm_end_to_end_single_event():
+    period, t0, dur = 2.0, 2001.0, 0.1
+    t, f = _flat_arrays(31, period, t0, dur, 0.0, noise=5e-4)
+    f[np.abs(t - (t0 + 5 * period)) < dur / 2] -= 0.01  # gercek gecis yok, tek derin sistematik dip
+    passed, reason, m = run_analytical_vetos(t, f, period, t0, dur, 1.0)
+    assert not passed and m["veto"] == "dmm", (reason, m)
+    # Sig gercek gecis dizisi (gecis basina SNR ~3.4): elenmemeli
+    t, f = _flat_arrays(31, period, t0, dur, 2e-4, noise=5e-4)
+    passed, reason, m = run_analytical_vetos(t, f, period, t0, dur, 1.0)
+    assert passed, (reason, m)
+
+
+def test_veto_shp():
+    period, t0, dur = 2.5, 2001.0, 0.1
+    t, f = _flat_arrays(32, period, t0, dur, 0.003)
+    f[np.abs(((t - t0 - 0.25 * period + 0.5 * period) % period) - 0.5 * period) < dur / 2] += 0.006  # ters "gecis"
+    passed, reason, m = run_analytical_vetos(t, f, period, t0, dur, 1.0)
+    assert not passed and m["veto"] == "shp", (reason, m)
+
+
+def test_same_parity_two_transits_skips_odd_even():
+    # Epok 0 ve 2 veride, epok 1 bosluga dusuyor: iki gecis de cift parite
+    t, f = _flat_arrays(33, 5.0, 2001.0, 0.12, 0.005, span=(2000.0, 2014.0), gaps=[(2003.0, 2010.0)])
+    passed, reason, m = run_analytical_vetos(t, f, 5.0, 2001.0, 0.12, 1.0)
+    assert passed, (reason, m)
+    assert "two_transits" in m["fa_note"] and "odd_even_skipped" in m["fa_note"], m
+    passed, reason, m = run_analytical_vetos(*_flat_arrays(34, 5.0, 2001.0, 0.12, 0.005, span=(2000.0, 2004.0)), 5.0, 2001.0, 0.12, 1.0)
+    assert not passed and "Yetersiz gecis sayisi" in reason, reason
+
+
 if __name__ == "__main__":
     test_recovers_injected_hot_jupiter_depth()
     test_rejects_pure_noise_and_fast_variability()
@@ -99,4 +184,11 @@ if __name__ == "__main__":
     test_injection_model_depth()
     test_flti_recovers_and_is_isolated()
     test_injection_respects_deadline()
+    test_wotan_biweight_mask_protects_long_transit()
+    test_long_transit_depth_accuracy()
+    test_veto_gap()
+    test_dmm_catches_single_event_and_spares_shallow_planet()
+    test_dmm_end_to_end_single_event()
+    test_veto_shp()
+    test_same_parity_two_transits_skips_odd_even()
     print("OK")

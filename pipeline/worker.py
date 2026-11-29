@@ -6,6 +6,7 @@ import datetime
 import numpy as np
 import pandas as pd
 from astropy.timeseries import BoxLeastSquares
+from wotan import flatten as wotan_flatten
 from pipeline.vetos import run_analytical_vetos, MAX_DUTY_CYCLE
 from pipeline.preprocessing import get_binned_views, fetch_spoc_urls, download_lightcurve_from_uri
 from pipeline.injection import is_injection_target, run_injections, INJECTION_LOG_COLUMNS, INJECTION_MIN_REMAINING_SEC
@@ -29,8 +30,9 @@ DURATION_GRID = np.geomspace(0.02, 0.25, 16)  # 0.5 - 6 saat
 SDE_THRESHOLD = 7.0
 MAX_FLARE_FRACTION = 0.10  # Bundan fazlasi "flare" ise sahte tespit: maskeleme atlanir
 TRANSIT_MASK_WIDTH = 3.0  # Ikinci geciste maskelenen pencere = 3 x sure (+-1.5 x sure)
-FLATTEN_WINDOW = 501  # Kadans sayisi; 2 dk kadansta ~16.7 saat
-PIPELINE_VERSION = "v2"  # batch npz'e yazilir: v1 (maskesiz detrending) gorunumleri egitimde karismasin
+PASS1_WINDOW_DAYS = 0.75  # Biweight; en uzun izgara suresinin (6 s) 3 kati
+PASS2_WINDOW_FACTOR = 6.0  # Pencere = 2 x maske genisligi: merkezin iki yaninda maskesiz taban kalir
+PIPELINE_VERSION = "v3"  # batch npz'e yazilir: v1 maskesiz savgol, v2 maskeli savgol, v3 maskeli biweight
 
 SCAN_LOG_COLUMNS = [
     "tic_id", "status", "sde", "period", "t0", "duration_h", "depth_ppm", "sector", "has_spoc_dv",
@@ -50,7 +52,7 @@ def _safe_float(val, default):
 
 def _detect_and_mask_flares(lc, tic_str, flares_csv):
     """AltaiPony ile flare maskeler. Doner: (lc, not). Hata ya da asiri maskede ust-uc kirpmaya duser."""
-    fallback = lambda note: (lc.remove_outliers(sigma_upper=3.5, sigma_lower=10.0), note)
+    fallback = lambda note: (lc.remove_outliers(sigma_upper=3.5, sigma_lower=np.inf), note)
     if not HAS_ALTAIPONY:
         return fallback("no_altaipony")
 
@@ -88,10 +90,15 @@ def _detect_and_mask_flares(lc, tic_str, flares_csv):
         return fallback(f"altaipony_error({type(e).__name__})")
 
 
-def _flatten(lc, mask=None):
-    # 2 dk kadansta 501 nokta (~16.7 saat) gezegen gecisini torpulemeden yildiz egilimini temizler
-    win = min(FLATTEN_WINDOW, len(lc) if len(lc) % 2 == 1 else len(lc) - 1)
-    flat = lc.flatten(window_length=max(win, 101), mask=mask).remove_outliers(sigma_lower=10.0, sigma_upper=5.0)
+def _flatten(lc, window_days, mask=None):
+    # Zaman pencereli biweight: kadans bosluklarindan bagimsiz; mask=True noktalar trend fitine girmez
+    flux = wotan_flatten(
+        np.asarray(lc.time.value, dtype=np.float64), np.asarray(lc.flux.value, dtype=np.float64),
+        method="biweight", window_length=window_days, break_tolerance=0.5, edge_cutoff=0.25, cval=5.0, mask=mask,
+    )
+    flat = lc.copy()
+    flat.flux = flux
+    flat = flat[np.isfinite(flux)].remove_outliers(sigma_lower=np.inf, sigma_upper=5.0)
     t = np.asarray(flat.time.value, dtype=np.float64)
     f = np.asarray(flat.flux.value, dtype=np.float64)
     valid = np.isfinite(t) & np.isfinite(f)
@@ -145,7 +152,7 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
         return {**out, "status": "too_few_points", "reason": ";".join(notes + [f"n={len(lc)} after flares"])}
 
     # Gecis 1: kaba duzlestirme -> BLS efemerisi
-    t, f = _flatten(lc)
+    t, f = _flatten(lc, PASS1_WINDOW_DAYS)
     if len(t) < 200:
         return {**out, "status": "too_few_points", "reason": ";".join(notes + [f"n={len(t)} after flatten"])}
     # Ilk duzlestirme sonrasi robust gurultu (MAD -> sigma); injection-recovery normalizasyonu icin
@@ -181,14 +188,9 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
         return {**out, "status": "veto_grid_edge", "reason": ";".join(notes + edges)}
 
     # Gecis 2: gecis penceresi maskeli duzlestirme -> derinlik, Rp, gorunumler.
-    # Bilinen sinir (v2.1'de dinamik pencere): maske pencerenin yarisindan genisse savgol trendi
-    # maskenin altinda kotu kestirir ve derinlik sapabilir (TOI-407: katalogdan +%64). Odd-even testi
-    # bu maskeli akistan hesaplanmaya devam ediyor; etkilenen adaylar reason'da long_transit_mask ile isaretli.
-    window_days = FLATTEN_WINDOW * float(np.median(np.diff(lc.time.value)))
-    if TRANSIT_MASK_WIDTH * dur_best > window_days / 2.0:
-        notes.append("long_transit_mask")
+    # Dinamik pencere maskenin iki kati: uzun gecislerde (TOI-407) trend maskenin altinda tabandan kestirilir.
     transit_mask = lc.create_transit_mask(period=p_best, transit_time=t0_best, duration=TRANSIT_MASK_WIDTH * dur_best)
-    t, f = _flatten(lc, mask=transit_mask)
+    t, f = _flatten(lc, max(PASS1_WINDOW_DAYS, PASS2_WINDOW_FACTOR * dur_best), mask=transit_mask)
 
     passed, reason, metrics = run_analytical_vetos(t, f, p_best, t0_best, dur_best, r_star)
     if "depth" in metrics:
@@ -196,7 +198,7 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
     notes.append(dur_note)
 
     if not passed:
-        out.update(status=f"veto_{metrics.get('veto', 'other')}", reason=";".join([reason] + notes))
+        out.update(status=f"veto_{metrics.get('veto', 'other')}", reason=";".join([reason] + notes + ([metrics["fa_note"]] if "fa_note" in metrics else [])))
         if metrics.get("type") == "EB":
             out["eb_row"] = {
                 "tic_id": tic_str,
@@ -210,7 +212,7 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
     g_view, l_view = get_binned_views(t, f, p_best, t0_best, dur_best)
     out.update(
         status="candidate",
-        reason=";".join(notes + [f"rp={metrics['rp']:.2f}RJ", metrics["puls_note"]]),
+        reason=";".join(notes + [f"rp={metrics['rp']:.2f}RJ", metrics["fa_note"], metrics["puls_note"]]),
         g_view=g_view,
         l_view=l_view,
         scalars=[p_best, metrics["depth"], metrics["rp"], r_star, teff, dur_best * 24.0],

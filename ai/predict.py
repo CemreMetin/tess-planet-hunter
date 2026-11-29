@@ -10,7 +10,7 @@ from ai.model import load_checkpoint, normalize_scalars
 PENDING_DIR = "pending_candidates"
 TRIAGE_DIR = "triage_logs"
 WEIGHTS_PATH = "ai/weights/astronet_tess.pt"
-PIPELINE_VERSION = "v2"
+ACCEPTED_PIPELINE_VERSIONS = {"v2", "v3"}  # v1 maskesiz detrending: yalnizca acikca verilirse
 
 
 def _batch_version(data):
@@ -41,14 +41,14 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
     model, mean, scale = load_checkpoint(weights_path, map_location="cpu")
 
     all_tics, all_g, all_l, all_s, all_sde = [], [], [], [], []
-    all_t0, all_sector, all_uri, all_ver = [], [], [], []
+    all_t0, all_sector, all_uri, all_ver, all_dv = [], [], [], [], []
     skipped_v1 = 0
     for path in npz_paths:
         data = np.load(path, allow_pickle=True)
         if len(data["tic_ids"]) == 0:
             continue
         # v1 gorunumleri maskesiz detrending ile uretildi; acikca verilmedikce karistirma
-        if not explicit and _batch_version(data) != PIPELINE_VERSION:
+        if not explicit and _batch_version(data) not in ACCEPTED_PIPELINE_VERSIONS:
             skipped_v1 += 1
             continue
         all_tics.append(data["tic_ids"])
@@ -62,6 +62,7 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
         all_sector.append(data["sector"] if "sector" in data else np.full(n, -1, dtype=np.int16))
         all_uri.append(data["data_uri"].astype(str) if "data_uri" in data else np.full(n, ""))
         all_ver.append(np.full(n, _batch_version(data)))
+        all_dv.append(data["has_spoc_dv"].astype(bool) if "has_spoc_dv" in data else np.zeros(n, dtype=bool))
     if skipped_v1:
         print(f"{skipped_v1} adet v1 batch atlandi (incelemek icin dosya yolunu acikca ver).")
 
@@ -78,6 +79,7 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
     sectors = np.concatenate(all_sector).astype(np.int16)
     uris = np.concatenate(all_uri).astype(str)
     versions = np.concatenate(all_ver).astype(str)
+    has_dv = np.concatenate(all_dv).astype(bool)
 
     with torch.no_grad():
         g_t = torch.tensor(g_views, dtype=torch.float32).unsqueeze(1)
@@ -115,6 +117,7 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
         sector=sectors[keep][order],
         data_uri=uris[keep][order],
         pipeline_version=versions[keep][order],
+        has_spoc_dv=has_dv[keep][order],
         rank=np.array(rank),
     )
     print(f"Triyaja hazir paket kaydedildi: {out_path}")
@@ -124,7 +127,7 @@ def score_batches(npz_paths=None, rank="sde", threshold=0.40, weights_path=WEIGH
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Adaylari siralayip triyaj paketi uretir")
-    parser.add_argument("paths", nargs="*", help="batch_*.npz dosyalari (varsayilan: tum v2 batch'leri)")
+    parser.add_argument("paths", nargs="*", help="batch_*.npz dosyalari (varsayilan: tum v2 + v3 batch'leri)")
     parser.add_argument("--rank", choices=["sde", "cnn"], default="sde")
     parser.add_argument("--threshold", type=float, default=0.40, help="Yalnizca --rank cnn icin")
     args = parser.parse_args()
