@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from vetting.catalogs import harmonic_ratio, match_table, summarize
-from vetting.multisector import crowdsap_audit, pick_sectors, refine_bls
+from vetting.multisector import crowdsap_audit, pick_sectors, refine_bls, sector_consistency, consistency_flag
 from vetting.gaia_neb import sg1_delta_m, classify_neighbors, apply_centroid_clearance
 from vetting.pixel_centroid import difference_centroid
 from vetting import run_dossier
@@ -100,6 +100,60 @@ def test_refine_bls_narrow_grid():
     assert abs(best["depth"] - 0.003) < 5e-4 and len(summary) == 3
 
 
+def _two_sectors(depth_b, seed=5):
+    """S1 + S28 (10 dk kadans), 1000 ppm gecis S1'de; S28'de depth_b."""
+    rng = np.random.default_rng(seed)
+    t = np.concatenate([np.arange(1325.0, 1352.0, 10 / 1440), np.arange(2036.0, 2063.0, 10 / 1440)])
+    sec = np.where(t < 2000, 1, 28)
+    f = 1 + rng.normal(0, 1e-3, t.size)
+    P, t0, dur = 6.70338, 1326.86, 0.076
+    in_tr = np.abs(((t - t0 + 0.5 * P) % P) - 0.5 * P) < 0.5 * dur
+    f[in_tr & (sec == 1)] -= 1e-3
+    f[in_tr & (sec == 28)] -= depth_b
+    return t, f, np.full(t.size, 1e-3), sec, P, t0, dur
+
+
+def test_sector_consistency_flags_single_sector_artifact():
+    t, f, e, sec, P, t0, dur = _two_sectors(0.0)
+    sc = sector_consistency(t, f, e, sec, P, t0, dur)
+    assert sc["s_max"] == 1 and sc["z"] >= 3.0 and sc["snr_loo"] < 4.5, sc
+    assert all(r["err_method"] == "random_epochs" for r in sc["table"])
+    level, msg = consistency_flag(sc)
+    assert level == "REJECT" and "S1" in msg and "z=" in msg
+
+
+def test_sector_consistency_keeps_real_planet():
+    t, f, e, sec, P, t0, dur = _two_sectors(1e-3)
+    sc = sector_consistency(t, f, e, sec, P, t0, dur)
+    assert sc["z"] < 3.0 and consistency_flag(sc)[0] is None, sc
+
+
+def test_sector_consistency_deep_planet_systematic_floor():
+    # 2 %'lik derinlikte sektorler arasi %5 fark (seyreltme) z'yi tetiklememeli
+    t, f, e, sec, P, t0, dur = _two_sectors(0.019)
+    f[(np.abs(((t - t0 + 0.5 * P) % P) - 0.5 * P) < 0.5 * dur) & (sec == 1)] -= 0.019
+    sc = sector_consistency(t, f, e, sec, P, t0, dur)
+    assert sc["z"] < 3.0, sc
+
+
+def test_consistency_flag_tiers():
+    base = {"s_max": 1, "depth_max_ppm": 614.0, "snr_max": 7.2, "depth_other_ppm": 518.0, "err_other_ppm": 149.0, "snr_other": 3.5}
+    # TIC 237330599 benzeri: z dusuk ama diger sektorde serbest arama gurultu duzeyinde
+    level, msg = consistency_flag({**base, "z": 0.52, "snr_loo": 4.28})
+    assert level == "REVIEW" and "bagimsiz tekrar yok" in msg and "beklenen ~4.1" in msg, msg
+    assert consistency_flag({**base, "z": 0.52, "snr_loo": 16.7})[0] is None  # TOI-4315.01 benzeri
+    assert consistency_flag({**base, "z": 3.5, "snr_loo": 4.4})[0] == "REJECT"
+    assert consistency_flag({**base, "z": 3.5, "snr_loo": 4.8})[0] == "REVIEW"
+    assert consistency_flag({**base, "z": 3.5, "snr_loo": None})[0] == "REVIEW"
+    assert consistency_flag({**base, "z": 1.0, "snr_loo": None})[0] is None
+
+def test_single_sector_has_no_gate():
+    t, f, e, sec, P, t0, dur = _two_sectors(0.0)
+    s1 = sec == 1
+    sc = sector_consistency(t[s1], f[s1], e[s1], sec[s1], P, t0, dur)
+    assert sc["z"] is None and sc["status"] == "tek_sektor" and consistency_flag(sc)[0] is None
+
+
 def _fake_result():
     t = np.arange(1325.0, 1352.0, 10.0 / 1440.0)
     f = 1 + np.random.default_rng(2).normal(0, 1e-3, t.size)
@@ -147,6 +201,18 @@ def test_decision_and_outputs():
     r["catalog"]["matches"] = [{"source": "TESS-EB", "id": "999", "same_tic": True, "within_21": True, "harmonic": 1}]
     r["catalog_summary"] = summarize(r["catalog"])
     assert run_dossier.decide(r)["decision"] == "REJECT"
+    r["catalog"]["matches"] = []
+    r["catalog_summary"] = summarize(r["catalog"])
+    t, f, e, sec, P, t0, dur = _two_sectors(0.0)
+    r["sector_consistency"] = sector_consistency(t, f, e, sec, P, t0, dur)
+    v = run_dossier.decide(r)
+    assert v["decision"] == "REJECT" and any("Tek-sektor" in x for x in v["reject"]), v
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = run_dossier.write_outputs(r, ms, tmp)
+        js = json.load(open(os.path.join(folder, "vetting.json"), encoding="utf-8"))
+        assert js["sector_consistency"]["z"] >= 3 and len(js["sector_consistency"]["table"]) == 2
+        md = open(os.path.join(folder, "dossier.md"), encoding="utf-8").read()
+        assert "## Sektor tutarliligi" in md and "LOO SNR" in md
 
 
 def test_centroid_clearance_and_vsx_planet():

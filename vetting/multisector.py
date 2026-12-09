@@ -14,6 +14,11 @@ WINDOW_FACTOR = 6.0
 MIN_WINDOW_DAYS = 0.75
 REFINE_FRAC = 0.02  # P0 etrafinda +-%2
 ALIASES = (1.0, 2.0, 0.5)
+DEPTH_SYS_FRAC = 0.10  # sektorler arasi seyreltme / PDC sistematigi: derin gercek gezegen z'ye takilmasin
+SECTOR_Z_FLAG = 3.0
+LOO_SNR_REJECT = 4.5  # z >= 3 ile birlikte
+LOO_SNR_REVIEW = 5.0  # beyaz gurultu tavani ~4.3 + kirmizi gurultu payi
+N_FAKE_EPOCHS = 100
 
 
 def list_spoc_sectors(tic, max_retries=3):
@@ -136,6 +141,80 @@ def refine_bls(t, f, e, p0, dur0, aliases=ALIASES, frac=REFINE_FRAC):
     n_mid = np.round((np.median(t) - best["t0"]) / best["period"])
     best["t0"] += n_mid * best["period"]
     return best, summary
+
+
+def sector_depths(t, f, sector, period, t0, dur, n_fake=N_FAKE_EPOCHS, seed=0):
+    """Sektor basina kutu derinligi. Hata ampirik: ayni periyodik kutu gecis disi rastgele fazlarda (kirmizi gurultu dahil)."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for s in np.unique(sector):
+        ts, fs = t[sector == s], f[sector == s]
+        inn = transit_mask(ts, period, t0, dur, width=1.0)
+        oot = ~transit_mask(ts, period, t0, dur)
+        row = {"sector": int(s), "n_transits": int(len(np.unique(np.round((ts[inn] - t0) / period)))), "n_in": int(inn.sum()),
+               "depth_ppm": np.nan, "err_ppm": np.nan, "snr": np.nan, "err_method": None}
+        if inn.sum() >= 3 and oot.sum() >= 30:
+            base = float(np.median(fs[oot]))
+            depth = base - float(np.mean(fs[inn]))
+            fakes = []
+            for d in rng.uniform(2 * dur, period - 2 * dur, n_fake) if period > 4 * dur else []:
+                m = transit_mask(ts, period, t0 + d, dur, width=1.0) & oot
+                if m.sum() >= 0.5 * inn.sum():
+                    fakes.append(base - float(np.mean(fs[m])))
+            if len(fakes) >= 20:
+                err, method = 1.4826 * float(np.median(np.abs(np.array(fakes) - np.median(fakes)))), "random_epochs"
+            else:
+                err, method = float(np.std(fs[oot])) / np.sqrt(inn.sum()), "white"
+            row.update(depth_ppm=depth * 1e6, err_ppm=err * 1e6, snr=depth / err if err > 0 else np.nan, err_method=method)
+        rows.append(row)
+    return rows
+
+
+def sector_consistency(t, f, e, sector, period, t0, dur):
+    """En guclu sektor vs digerleri: z testi + digerlerinde tek basina dar BLS (leave-one-out)."""
+    rows = sector_depths(t, f, sector, period, t0, dur)
+    ok = [r for r in rows if np.isfinite(r["snr"]) and r["err_ppm"] > 0]
+    out = {"table": rows, "s_max": None, "depth_max_ppm": None, "snr_max": None, "depth_other_ppm": None,
+           "err_other_ppm": None, "snr_other": None, "z": None, "snr_loo": None, "status": "tek_sektor"}
+    if len(ok) < 2:
+        return out
+    rmax = max(ok, key=lambda r: r["snr"])
+    others = [r for r in ok if r is not rmax]
+    w = np.array([1.0 / r["err_ppm"] ** 2 for r in others])
+    d_o = float(np.sum(w * [r["depth_ppm"] for r in others]) / w.sum())
+    e_o = float(1.0 / np.sqrt(w.sum()))
+    d_m, e_m = rmax["depth_ppm"], rmax["err_ppm"]
+    z = (d_m - d_o) / np.sqrt(e_m**2 + e_o**2 + (DEPTH_SYS_FRAC * d_m) ** 2)
+    out.update(s_max=rmax["sector"], depth_max_ppm=d_m, snr_max=rmax["snr"], depth_other_ppm=d_o, err_other_ppm=e_o,
+               snr_other=d_o / e_o, z=float(z), status="OK")
+    sel = np.isin(sector, [r["sector"] for r in others])
+    try:
+        out["snr_loo"] = refine_bls(t[sel], f[sel], e[sel], period, dur, aliases=(1.0,))[0]["snr"]
+    except RuntimeError as ex:
+        out["status"] = f"LOO yapilamadi: {ex}"
+    return out
+
+
+def consistency_flag(sc):
+    """Doner: (None | 'REVIEW' | 'REJECT', mesaj).
+
+    z >= 3 ve LOO < 4.5 -> REJECT; z >= 3 -> REVIEW; LOO < 5.0 -> REVIEW (diger sektorlerde bagimsiz tekrar yok).
+    """
+    z = sc.get("z")
+    if z is None:
+        return None, ""
+    loo = sc.get("snr_loo")
+    loo_txt = "yok" if loo is None else f"{loo:.1f}"
+    expected = sc["depth_max_ppm"] / sc["err_other_ppm"]
+    detail = (f"S{sc['s_max']} {sc['depth_max_ppm']:.0f} ppm ({sc['snr_max']:.1f}σ), "
+              f"diger sektorler {sc['depth_other_ppm']:.0f} ± {sc['err_other_ppm']:.0f} ppm ({sc['snr_other']:.1f}σ); "
+              f"z={z:.1f}, LOO SNR={loo_txt} (beklenen ~{expected:.1f})")
+    if z >= SECTOR_Z_FLAG:
+        level = "REJECT" if loo is not None and loo < LOO_SNR_REJECT else "REVIEW"
+        return level, "Tek-sektor artefakti suphesi: " + detail
+    if loo is not None and loo < LOO_SNR_REVIEW:
+        return "REVIEW", "Diger sektorlerde bagimsiz tekrar yok: " + detail
+    return None, ""
 
 
 def blind_bls(t, f, e, pmin=0.5, pmax=11.0):

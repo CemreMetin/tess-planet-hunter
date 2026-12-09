@@ -14,7 +14,7 @@ import pandas as pd
 
 from vetting import catalogs, multisector, flux_suite, gaia_neb, pixel_centroid
 
-VETTER_VERSION = "v3-vetter-B1"
+VETTER_VERSION = "v4-vetter-B2"
 DOSSIER_DIR = os.path.join("docs", "dossiers")
 BTJD_OFFSET = 2457000.0
 RUWE_REJECT = 1.4
@@ -74,6 +74,10 @@ def decide(r):
     elif fs["lpp"]["pass"] is None:
         review.append(f"LPP calismadi: {fs['lpp']['status']}")
 
+    level, msg = multisector.consistency_flag(r.get("sector_consistency") or {})
+    if level:
+        (reject if level == "REJECT" else review).append(msg)
+
     if r["multisector"]["crowdsap_audit"]["warning"]:
         review.append("CROWDSAP: " + r["multisector"]["crowdsap_audit"]["warning"])
 
@@ -124,6 +128,7 @@ def run_one(tic, period=None, t0=None, dur_h=None, outdir=DOSSIER_DIR):
         ms[k] = ms[k][ok]
     ms["flux"] = flat[ok]
     meta = ms["meta"] or {}
+    sc = multisector.sector_consistency(ms["time"], ms["flux"], ms["flux_err"], ms["sector"], P, T0, dur)
     ra, dec, tmag = float(meta.get("RA_OBJ")), float(meta.get("DEC_OBJ")), meta.get("TESSMAG")
     print(f"  rafine: P={P:.6f} T0={T0:.5f} dur={dur * 24:.2f}h depth={best['depth'] * 1e6:.0f}ppm alias=x{best['alias']}")
 
@@ -149,7 +154,7 @@ def run_one(tic, period=None, t0=None, dur_h=None, outdir=DOSSIER_DIR):
         "initial_ephemeris": {"period": period, "t0": t0, "dur_h": dur_h, "source": src},
         "refined": best, "aliases": aliases,
         "multisector": {k: ms[k] for k in ("sectors", "all_sectors", "n_available", "crowdsap", "crowdsap_audit", "has_spoc_dv")},
-        "catalog": cm, "catalog_summary": catalogs.summarize(cm), "flux": fs, "gaia": g, "centroid": cen,
+        "sector_consistency": sc, "catalog": cm, "catalog_summary": catalogs.summarize(cm), "flux": fs, "gaia": g, "centroid": cen,
     }
     result["verdict"] = decide(result)
     folder = write_outputs(result, ms, outdir)
@@ -223,6 +228,13 @@ def write_markdown(r, path):
           f"Kullanilan sektorler: {ms['sectors']} (mevcut {ms['n_available']}: {ms['all_sectors']})", "",
           "CROWDSAP: " + ", ".join(f"S{k}={v:.3f}" if v is not None else f"S{k}=?" for k, v in ms["crowdsap"].items())
           + f" — {ms['crowdsap_audit']['warning'] or 'tutarli'}", "",
+          "## Sektor tutarliligi", "", "| Sektor | Gecis | Nokta | Derinlik (ppm) | Hata (ppm) | SNR | Hata yontemi |", "|---|---|---|---|---|---|---|"]
+    sc = r.get("sector_consistency") or {"table": [], "status": "yok"}
+    for row in sc["table"]:
+        L.append(f"| {row['sector']} | {row['n_transits']} | {row['n_in']} | {row['depth_ppm']:.0f} | {row['err_ppm']:.0f} | {row['snr']:.1f} | {row['err_method']} |")
+    L += ["", (f"S{sc['s_max']} vs digerleri: z = {sc['z']:.2f} (esik {multisector.SECTOR_Z_FLAG}), "
+               f"LOO SNR = {'yok' if sc['snr_loo'] is None else format(sc['snr_loo'], '.2f')} (REJECT < {multisector.LOO_SNR_REJECT} z ile, REVIEW < {multisector.LOO_SNR_REVIEW}); durum {sc['status']}")
+          if sc.get("z") is not None else f"Tutarlilik testi yok: {sc['status']}", "",
           "## LEO-Vetter & LPP", "", f"LEO durumu: {fs['leo_status']}", ""]
     lm = fs["leo_metrics"]
     for k in ("MES", "N_transit", "SHP", "DMM", "mean_chases", "max_SES", "sine_sig", "sig_dep", "transit_sig_dep",
