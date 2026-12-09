@@ -209,6 +209,16 @@ def test_track_b_inside_analyze():
     assert np.isfinite(st["sap_ratio"]) and np.isfinite(st["bkg_z"]), st
 
 
+def test_inject_scales_sap_flux():
+    from pipeline.injection import inject
+    lc = _ffi_lc()
+    params = {"period": 50.0, "t0": 3005.0, "k": 0.08, "a_rs": 80.0, "b": 0.2,
+              "t14": 4 / 24, "t12": 0.3 / 24}
+    out = inject(lc, params, limb_darkening(3700.0))
+    ratio = np.asarray(out["sap_flux"].value) / np.asarray(lc["sap_flux"].value)
+    flux_ratio = np.asarray(out.flux.value) / np.asarray(lc.flux.value)
+    assert ratio.min() < 0.995 and np.allclose(ratio, flux_ratio)
+
 def test_single_transit_flti_rows():
     from pipeline.injection import run_single_transit_injections, ST_INJECTION_LOG_COLUMNS
     lc = _ffi_lc()
@@ -276,6 +286,7 @@ if __name__ == "__main__":
     test_same_parity_two_transits_skips_odd_even()
     test_cadence_minutes_from_data()
     test_track_b_inside_analyze()
+    test_inject_scales_sap_flux()
     test_single_transit_flti_rows()
     test_process_batch_v4_outputs_isolated()
     print("OK")

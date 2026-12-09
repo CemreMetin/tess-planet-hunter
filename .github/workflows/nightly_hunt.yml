@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
+    inputs:
+      max_runtime_min:
+        description: 'Tarama zaman butcesi (dk)'
+        required: false
+        default: '35'
+      batch_size:
+        description: 'Kosu basina en fazla yildiz'
+        required: false
+        default: '300'
 
 permissions:
   contents: write
@@ -11,7 +20,7 @@ permissions:
 jobs:
   hunt:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 240
     steps:
       - name: Repoyu Klonla
         uses: actions/checkout@v4
@@ -33,6 +42,8 @@ jobs:
       - name: Gece Taramasini Calistir
         env:
           QUEUE: v4
+          MAX_RUNTIME_MIN: ${{ inputs.max_runtime_min || '35' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '300' }}
         run: |
           python -m pipeline.worker
 

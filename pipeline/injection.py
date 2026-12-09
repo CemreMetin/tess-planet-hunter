@@ -133,6 +133,8 @@ def inject(lc, params, u):
     out = lc.copy()
     out.flux = out.flux * model
     out.flux_err = out.flux_err * model
+    if "sap_flux" in out.colnames:  # SAP vetosu enjeksiyonu sistematik saymasin
+        out["sap_flux"] = out["sap_flux"] * model
     return out
 
 
