@@ -25,6 +25,7 @@
 - Threshold calibrated on inverted flux (`−flux`), run **after** flare masking (otherwise M-dwarf flares become fake dips in `−flux`).
 - Guards in σ units: half-box symmetry `|dL−dR|/√(eL²+eR²) ≤ 3`, same for OOT step; spike guard = SNR still above threshold after dropping the 2 lowest in-box points.
 - Momentum-dump veto from the raw `QUALITY` array (read unmasked, apply hard mask in code, keep desat timestamps).
+- Implemented (`pipeline/single_transit.py`): segment edges (±0.5 d) and dump windows (box ± 1 h) are **excluded before the peak pick**, in both `flux` and `−flux`. Vetoing after the pick let edge artifacts steal the top peak and hide real transits; a ±T_max dump window removed ~⅓ of S67 (11 dumps). Pure white noise: max dip SES 3.1–3.7 vs `−flux` 3.4–4.5. Real TESS-SPOC 200 s (WASP-46 S67): 0.12 s/star warm.
 - Per-star duration ceiling from `ρ★` (`T_max` at P ≈ 1–2 yr, b = 0). No fixed 5 % depth cap; keep `Rp ≤ 22 R⊕` with TIC radius.
 - Cadence read from data (`TIMEDEL` / `median(diff(t))`), never hard-coded (also fixes `injection.CADENCE_MIN` and AltaiPony `N3`).
 - Acceptance = measured end-to-end s/star on a 20-star smoke test (budget ≈ 7 s/star).
