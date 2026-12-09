@@ -1,4 +1,4 @@
-﻿name: Nightly TESS Hunter
+name: Nightly TESS Hunter
 
 on:
   schedule:
@@ -31,6 +31,8 @@ jobs:
           pip install -r requirements-worker.txt
 
       - name: Gece Taramasini Calistir
+        env:
+          QUEUE: v4
         run: |
           python -m pipeline.worker
 
@@ -38,5 +40,5 @@ jobs:
         run: |
           git config --global user.name "TESS Hunter Bot"
           git config --global user.email "bot@users.noreply.github.com"
-          git add data/cursor.txt data/*.csv pending_candidates/
+          git add data/cursor_v4.txt data/*.csv pending_candidates/
           git diff --quiet && git diff --staged --quiet || (git commit -m "chore: nightly batch update [skip ci]" && git push)

@@ -4,7 +4,7 @@ import numpy as np
 from astropy.timeseries import BoxLeastSquares
 from astroquery.mast import Observations
 from wotan import flatten as wotan_flatten
-from pipeline.preprocessing import download_lightcurve_from_uri, DV_SUFFIXES
+from pipeline.preprocessing import download_lightcurve_from_uri, query_lc_products
 
 MAX_SECTORS = 8
 CROWDSAP_MIN = 0.80
@@ -19,26 +19,16 @@ SECTOR_Z_FLAG = 3.0
 LOO_SNR_REJECT = 4.5  # z >= 3 ile birlikte
 LOO_SNR_REVIEW = 5.0  # beyaz gurultu tavani ~4.3 + kirmizi gurultu payi
 N_FAKE_EPOCHS = 100
+FFI_FILL_BELOW = 3  # SPOC sektor sayisi bunun altindaysa tutarlilik tablosu TESS-SPOC ile doldurulur
 
 
-def list_spoc_sectors(tic, max_retries=3):
-    """MAST'taki tum 120 s SPOC *_lc.fits urunleri. Doner: ([(sektor, data_uri)], has_spoc_dv)."""
-    for attempt in range(1, max_retries + 1):
-        try:
-            obs = Observations.query_criteria(obs_collection="TESS", provenance_name="SPOC",
-                                              dataproduct_type="timeseries", target_name=str(tic))
-            break
-        except Exception:
-            if attempt == max_retries:
-                raise
-            time.sleep(2 * attempt)
-    sectors, dv = {}, False
-    for row in obs:
-        url = str(row["dataURL"]) if row["dataURL"] else ""
-        dv |= url.endswith(DV_SUFFIXES)
-        if url.endswith("_lc.fits") and row["sequence_number"] is not np.ma.masked:
-            sectors.setdefault(int(row["sequence_number"]), url)
-    return sorted(sectors.items()), dv
+def list_spoc_sectors(tic, max_retries=3, provenance="SPOC"):
+    """MAST'taki tum *_lc.fits urunleri (sektor basina ilk). Doner: ([(sektor, data_uri)], has_spoc_dv)."""
+    rows, dv = query_lc_products(provenance, max_retries, target_name=str(tic))
+    sectors = {}
+    for _, seq, url, _ in rows:
+        sectors.setdefault(seq, url)
+    return sorted(sectors.items()), bool(dv)
 
 
 def pick_sectors(sectors, max_n=MAX_SECTORS):
@@ -72,17 +62,10 @@ def flatten_sector(t, f, period, t0, dur):
     return wotan_flatten(t, f, method="biweight", window_length=window, break_tolerance=0.5, edge_cutoff=0.25, cval=5.0, mask=mask)
 
 
-def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS):
-    """Doner: dict(time, raw, flux, flux_err, sector, sectors, crowdsap, meta, has_spoc_dv, primary_sector, lcs).
-
-    period None ise kor (maskesiz) duzlestirme yapilir.
-    """
-    all_sectors, has_dv = list_spoc_sectors(tic)
-    if not all_sectors:
-        raise RuntimeError(f"TIC {tic}: SPOC 120 s isik egrisi yok")
-    chosen = pick_sectors(all_sectors, max_sectors)
+def _load_parts(sector_uris, period, t0, dur):
+    """Sektorleri indirir, medyanla normalize eder ve duzlestirir. Doner: (parts, crowd, lcs, meta)."""
     parts, crowd, lcs, meta = [], {}, {}, None
-    for sec, uri in chosen:
+    for sec, uri in sector_uris:
         try:
             lc = download_lightcurve_from_uri(uri, timeout=90)
         except Exception as e:
@@ -98,16 +81,44 @@ def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS):
         crowd[sec] = lc.meta.get("CROWDSAP")
         lcs[sec] = lc
         meta = meta or dict(lc.meta)
+    return parts, crowd, lcs, meta
+
+
+def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS):
+    """Doner: dict(time, raw, flux, flux_err, sector, sectors, crowdsap, meta, has_spoc_dv, provenance, extra, ...).
+
+    SPOC 120 s yoksa TESS-SPOC FFI ana veri olur (v4 kuyrugu). SPOC < FFI_FILL_BELOW sektorse eksik sektorler
+    TESS-SPOC ile "extra" olarak yuklenir: yalnizca sektor tutarlilik tablosuna girer (LEO/LPP karisik kadans gormez).
+    period None ise kor (maskesiz) duzlestirme yapilir.
+    """
+    all_sectors, has_dv = list_spoc_sectors(tic)
+    ffi, _ = list_spoc_sectors(tic, provenance="TESS-SPOC")
+    provenance = "SPOC"
+    if not all_sectors:
+        all_sectors, ffi, provenance = ffi, [], "TESS-SPOC"
+    if not all_sectors:
+        raise RuntimeError(f"TIC {tic}: SPOC / TESS-SPOC isik egrisi yok")
+    chosen = pick_sectors(all_sectors, max_sectors)
+    parts, crowd, lcs, meta = _load_parts(chosen, period, t0, dur)
     if not parts:
         raise RuntimeError(f"TIC {tic}: hicbir sektor indirilemedi")
     t, raw, flux, err, sector = (np.concatenate(x) for x in zip(*parts))
     order = np.argsort(t)
+    extra = None
+    have = {s for s, _ in all_sectors}
+    fill = [(s, u) for s, u in ffi if s not in have] if len(all_sectors) < FFI_FILL_BELOW else []
+    if fill:
+        xparts, _, xlcs, _ = _load_parts(pick_sectors(fill, max_sectors), period, t0, dur)
+        if xparts:
+            xt, xraw, _, xerr, xsec = (np.concatenate(x) for x in zip(*xparts))
+            extra = {"time": xt, "raw": xraw, "flux_err": xerr, "sector": xsec, "sectors": sorted(xlcs)}
     return {
         "time": t[order], "raw": raw[order], "flux": flux[order], "flux_err": err[order], "sector": sector[order],
         "sectors": [s for s, _ in chosen if s in lcs], "n_available": len(all_sectors),
         "all_sectors": [s for s, _ in all_sectors], "uris": dict(chosen),
         "crowdsap": {int(k): (float(v) if v is not None else None) for k, v in crowd.items()},
         "crowdsap_audit": crowdsap_audit(list(crowd.values())), "meta": meta, "has_spoc_dv": has_dv,
+        "provenance": provenance, "extra": extra, "extra_sectors": extra["sectors"] if extra else [],
     }
 
 

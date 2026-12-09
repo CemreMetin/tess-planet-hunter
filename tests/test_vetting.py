@@ -14,7 +14,10 @@ from vetting import run_dossier
 
 
 def test_vetting_does_not_import_worker():
-    assert "pipeline.worker" not in sys.modules, "vetting AltaiPony'li worker'i yuklememeli"
+    # Ayri surec: pytest ayni surecte test_injection'i (worker'i) da yukler
+    import subprocess
+    code = "import sys, vetting.run_dossier; sys.exit('pipeline.worker' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0, "vetting AltaiPony'li worker'i yuklememeli"
 
 
 def test_bidirectional_harmonic():

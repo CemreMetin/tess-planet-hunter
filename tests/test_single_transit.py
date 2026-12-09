@@ -71,6 +71,18 @@ def test_background_spike_rejected():
     assert r["status"] == "st_background", r
 
 
+
+def test_background_bump_on_steep_slope_rejected():
+    """TIC 77355986 deseni: sacilan isik egimi (~60 e/s/g) uzerinde olay aninda kucuk yerel yapi."""
+    t, f = _lc(transit=(T_TR, 2.5, 3000e-6))
+    rng = np.random.default_rng(4)
+    slope = 1000.0 - 60.0 * (t - 2000.0) + rng.normal(0, 2.0, t.size)
+    assert _run(t, f, bkg=slope)["status"] == "st_candidate"  # egim tek basina veto etmez
+    bump = slope.copy()
+    bump[np.abs(t - (T_TR + 0.02)) < 0.3 / 24] += 12.0
+    r = _run(t, f, bkg=bump)
+    assert r["status"] == "st_background" and r["bkg_z"] > 4.0, r
+
 def test_sap_missing_dip_rejected():
     t, f = _lc(transit=(T_TR, 4.0, 2000e-6))
     sap = st.detrend(t, _lc()[1], 0.25)  # SAP'ta dip yok: PDC artefakti
@@ -105,7 +117,7 @@ def test_no_fixed_depth_cap_but_radius_cap():
 
 def test_inverted_calibration_needs_flare_mask_first():
     """Flare'ler -flux'ta dip gibi gorunur: maskelemeden once ses_inv sismeli, sonra gercek gecis gecmeli."""
-    t, f = _lc(transit=(T_TR, 2.5, 1500e-6))
+    t, f = _lc(transit=(T_TR, 2.5, 2000e-6))
     flare = np.zeros(t.size, dtype=bool)
     for tf in (2002.1, 2004.7, 2009.9, 2017.3, 2021.8):
         k = (t >= tf) & (t < tf + 0.04)

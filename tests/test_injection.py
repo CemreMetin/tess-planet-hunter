@@ -175,6 +175,89 @@ def test_same_parity_two_transits_skips_odd_even():
     assert not passed and "Yetersiz gecis sayisi" in reason, reason
 
 
+
+def _ffi_lc(seed=3, transit=None):
+    """200 s TESS-SPOC benzeri egri: QUALITY, SAP_FLUX, SAP_BKG sutunlari ve S85 basligi."""
+    import astropy.units as u
+    rng = np.random.default_rng(seed)
+    t = np.arange(3000.0, 3027.0, 200.0 / 86400.0)
+    t = t[(t < 3013.0) | (t > 3014.0)]
+    f = 1.0 + 0.002 * np.sin(2 * np.pi * t / 4.3) + rng.normal(0, 1e-3, t.size)
+    if transit:
+        f[np.abs(t - transit[0]) < 0.5 * transit[1] / 24] -= transit[2]
+    lc = lk.LightCurve(time=t, flux=f * 5000, flux_err=np.full(t.size, 5.0))
+    lc["sap_flux"] = f * 4500 * u.electron / u.s
+    lc["sap_bkg"] = (100.0 + rng.normal(0, 1, t.size)) * u.electron / u.s
+    q = np.zeros(t.size, dtype=int)
+    q[np.searchsorted(t, 3020.0)] = 32  # tek momentum dump
+    lc["quality"] = q * u.dimensionless_unscaled
+    lc.meta.update(SECTOR=85, RADIUS=0.5, TEFF=3700.0, LOGG=4.8, TESSMAG=11.0)
+    return lc
+
+
+def test_cadence_minutes_from_data():
+    from pipeline.injection import cadence_minutes
+    assert abs(cadence_minutes(np.arange(0, 1, 200 / 86400)) - 200 / 60) < 1e-6
+    assert supersample_factor(5 / 1440, cadence_minutes(np.arange(0, 1, 1800 / 86400))) == 5
+
+
+def test_track_b_inside_analyze():
+    row = analyze_lightcurve(_ffi_lc(transit=(3006.3, 4.0, 3000e-6)), "177", single_transit_search=True,
+                             star={"rad": 0.5, "teff": 3700.0, "logg": 4.8}, dumps=np.array([3020.0]))
+    st = row["st"]
+    assert st["status"] == "st_candidate" and abs(st["t_mid"] - 3006.3) < 0.05 and st["view"].shape == (301,), st
+    assert np.isfinite(st["sap_ratio"]) and np.isfinite(st["bkg_z"]), st
+
+
+def test_single_transit_flti_rows():
+    from pipeline.injection import run_single_transit_injections, ST_INJECTION_LOG_COLUMNS
+    lc = _ffi_lc()
+    rows = run_single_transit_injections(lc, "200", {"sector": 85, "noise_ppm": 1000}, deadline=time.monotonic() + 600,
+                                         star={"rad": 0.5, "teff": 3700.0, "logg": 4.8})
+    assert len(rows) == 2 and all(set(r) <= set(ST_INJECTION_LOG_COLUMNS) for r in rows), rows
+    assert all(r["coverage"] >= 0.5 and 1.5 <= r["dur_inj_h"] <= 10 for r in rows), rows
+    again = run_single_transit_injections(lc, "200", {}, deadline=time.monotonic() + 600, star={"rad": 0.5, "teff": 3700.0, "logg": 4.8})
+    assert [r["t0_inj"] for r in rows] == [r["t0_inj"] for r in again]  # tekrarlanabilir
+    assert run_single_transit_injections(lc, "200", {}, deadline=time.monotonic() - 1) == []
+
+
+def test_process_batch_v4_outputs_isolated():
+    """v4 kuyrugu: indirme sahte, dosya duzeni gercek. v3 dosyalari olusmamali / degismemeli."""
+    import pandas as pd
+    from pipeline import worker
+    lc = _ffi_lc(transit=(3006.3, 4.0, 3000e-6))
+    old = (worker.QUEUE, worker.read_lightcurve_from_uri, os.getcwd())
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.chdir(tmp)
+            os.makedirs("data")
+            pd.DataFrame([{"tic_id": "177", "sector": 85, "data_uri": "mast:HLSP/x_lc.fits", "exptime": 200, "tmag": 11,
+                           "teff": 3700, "rad": 0.5, "logg": 4.8, "contratio": 0.01, "known": False},
+                          {"tic_id": "178", "sector": 85, "data_uri": "", "exptime": 200, "tmag": 11,
+                           "teff": 3700, "rad": 0.5, "logg": 4.8, "contratio": 0.01, "known": False},
+                          {"tic_id": "177", "sector": 86, "data_uri": "mast:HLSP/y_lc.fits", "exptime": 200, "tmag": 11,
+                           "teff": 3700, "rad": 0.5, "logg": 4.8, "contratio": 0.01, "known": False}]).to_csv("data/tic_queue_v4.csv", index=False)
+            worker.QUEUE = "v4"
+            calls = []
+            worker.read_lightcurve_from_uri = lambda uri, timeout=25, quality_bitmask="hard": calls.append((uri, quality_bitmask)) or lc.copy()
+            worker.process_batch(batch_size=10)
+            files = sorted(os.listdir("data"))
+            assert "cursor.txt" not in files and "scan_log.csv" not in files and "tic_queue.txt" not in files, files
+            assert open("data/cursor_v4.txt").read().strip() == "3"
+            # ayni TIC iki sektorde: her satir kendi uri'sini indirir; maskesiz okunur (Desat zamanlari icin)
+            assert calls == [("mast:HLSP/x_lc.fits", "none"), ("mast:HLSP/y_lc.fits", "none")], calls
+            log = pd.read_csv("data/scan_log_v4.csv", dtype=str)
+            assert list(log["tic_id"]) == ["177", "178", "177"] and log.loc[0, "st_status"] == "st_candidate", log.T
+            assert list(log["data_uri"].fillna("")) == ["mast:HLSP/x_lc.fits", "", "mast:HLSP/y_lc.fits"]
+            st = pd.read_csv("data/single_transit_candidates.csv", dtype=str)
+            assert list(st["tic_id"]) == ["177", "177"] and st.loc[0, "r_star"] == "0.5", st.T
+            npz = [f for f in os.listdir("pending_candidates") if f.startswith("st_batch_")]
+            with np.load(os.path.join("pending_candidates", npz[0])) as d:
+                assert d["views"].shape == (2, 301) and abs(float(d["t_mid"][0]) - 3006.3) < 0.05
+        finally:
+            worker.QUEUE, worker.read_lightcurve_from_uri = old[0], old[1]
+            os.chdir(old[2])
+
 if __name__ == "__main__":
     test_recovers_injected_hot_jupiter_depth()
     test_rejects_pure_noise_and_fast_variability()
@@ -191,4 +274,8 @@ if __name__ == "__main__":
     test_dmm_end_to_end_single_event()
     test_veto_shp()
     test_same_parity_two_transits_skips_odd_even()
+    test_cadence_minutes_from_data()
+    test_track_b_inside_analyze()
+    test_single_transit_flti_rows()
+    test_process_batch_v4_outputs_isolated()
     print("OK")

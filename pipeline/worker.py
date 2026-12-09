@@ -1,4 +1,4 @@
-﻿import os
+import os
 import csv
 import gc
 import time
@@ -8,8 +8,15 @@ import pandas as pd
 from astropy.timeseries import BoxLeastSquares
 from wotan import flatten as wotan_flatten
 from pipeline.vetos import run_analytical_vetos, MAX_DUTY_CYCLE
-from pipeline.preprocessing import get_binned_views, fetch_spoc_urls, download_lightcurve_from_uri
-from pipeline.injection import is_injection_target, run_injections, INJECTION_LOG_COLUMNS, INJECTION_MIN_REMAINING_SEC
+from lightkurve.utils import TessQualityFlags
+from pipeline.preprocessing import (
+    get_binned_views, fetch_spoc_urls, download_lightcurve_from_uri, read_lightcurve_from_uri, clean_lightcurve, _bin_series,
+)
+from pipeline.injection import (
+    is_injection_target, run_injections, run_single_transit_injections, INJECTION_LOG_COLUMNS, ST_INJECTION_LOG_COLUMNS,
+    INJECTION_MIN_REMAINING_SEC,
+)
+from pipeline import single_transit
 
 try:
     from altaipony.flarelc import FlareLightCurve
@@ -32,12 +39,22 @@ MAX_FLARE_FRACTION = 0.10  # Bundan fazlasi "flare" ise sahte tespit: maskeleme 
 TRANSIT_MASK_WIDTH = 3.0  # Ikinci geciste maskelenen pencere = 3 x sure (+-1.5 x sure)
 PASS1_WINDOW_DAYS = 0.75  # Biweight; en uzun izgara suresinin (6 s) 3 kati
 PASS2_WINDOW_FACTOR = 6.0  # Pencere = 2 x maske genisligi: merkezin iki yaninda maskesiz taban kalir
-PIPELINE_VERSION = "v3"  # batch npz'e yazilir: v1 maskesiz savgol, v2 maskeli savgol, v3 maskeli biweight
+# QUEUE=v4: TESS-SPOC FFI M/K kuyrugu + Track B; ciktilar ayri dosyalarda (v3 gecmisine dokunulmaz)
+QUEUE = os.environ.get("QUEUE", "v3")
+# batch npz'e yazilir: v1 maskesiz savgol, v2 maskeli savgol, v3 maskeli biweight, v4 + tek gecis (Track B)
+PIPELINE_VERSION = "v4" if QUEUE == "v4" else "v3"
+FLARE_MIN_RUN_MIN = 10.0  # AltaiPony N3: en az bu sure kadar ardisik nokta (120 s'de 5, 200 s'de 3)
+ST_VIEW_HALF_DAYS = 1.5
+ST_VIEW_BINS = 301
 
 SCAN_LOG_COLUMNS = [
     "tic_id", "status", "sde", "period", "t0", "duration_h", "depth_ppm", "sector", "has_spoc_dv",
     "n_points", "noise_ppm", "data_uri", "pipeline_version", "run_utc", "reason",
 ]
+ST_LOG_FIELDS = ["status", "t_mid", "dur_h", "depth_ppm", "ses", "ses_inv", "ses_2nd", "n_strong", "rp_rearth",
+                 "ses_drop2", "sym_z", "step_z", "sap_ratio", "bkg_z", "dur_max_h", "tag"]
+SCAN_LOG_COLUMNS_V4 = SCAN_LOG_COLUMNS + ["st_" + k for k in ST_LOG_FIELDS]
+ST_CANDIDATE_COLUMNS = ["tic_id", "sector", "data_uri"] + ["st_" + k for k in ST_LOG_FIELDS] + ["r_star", "teff", "pipeline_version", "run_utc"]
 
 
 def _safe_float(val, default):
@@ -62,8 +79,9 @@ def _detect_and_mask_flares(lc, tic_str, flares_csv):
         detrended = flc.detrend("savgol")
         if isinstance(detrended, tuple):
             detrended = detrended[0]
-        # Konservatif esikler: 4 sigma, en az 5 ardisik nokta (2 dk kadansta 10 dk)
-        detrended = detrended.find_flares(N1=4, N2=4, N3=5)
+        # Konservatif esikler: 4 sigma, en az ~10 dk ardisik nokta (kadanstan)
+        cadence_min = float(np.median(np.diff(np.asarray(lc.time.value, dtype=np.float64)))) * 1440.0
+        detrended = detrended.find_flares(N1=4, N2=4, N3=max(3, int(round(FLARE_MIN_RUN_MIN / cadence_min))))
         flares_df = getattr(detrended, "flares", None)
         if flares_df is None or flares_df.empty:
             return lc, ""
@@ -130,8 +148,36 @@ def _constrained_bls(t, f, max_period):
     return periods, power, durations, t0s, max_dur
 
 
-def analyze_lightcurve(lc, tic_str, flares_csv=None):
-    """Tek isik egrisini isler. Doner: scan_log alanlari + aday ise views/scalars, EB ise eb_row."""
+def _finite_or(val, default):
+    v = _safe_float(val, np.nan)
+    return v if np.isfinite(v) else default
+
+
+def _track_b(lc, r_star, logg, dumps):
+    """Flare maskeli egride tek gecis aramasi (genis pencere, ayri detrend). Doner: single_transit.search sonucu + view."""
+    t = np.asarray(lc.time.value, dtype=np.float64)
+    f = np.asarray(lc.flux.value, dtype=np.float64)
+    dmax = single_transit.duration_grid(r_star, logg)[-1] / 24.0
+    flat = single_transit.detrend(t, f, dmax)
+    sap = bkg = None
+    if "sap_flux" in lc.colnames:
+        s = np.asarray(lc.sap_flux.value, dtype=np.float64)
+        sap = single_transit.detrend(t, s / np.nanmedian(s), dmax)
+    if "sap_bkg" in lc.colnames:
+        bkg = np.asarray(lc.sap_bkg.value, dtype=np.float64)
+    res = single_transit.search(t, flat, r_star=r_star, logg=logg, sap=sap, bkg=bkg, dumps=dumps)
+    if res["status"] == "st_candidate":
+        near = np.isfinite(flat) & (np.abs(t - res["t_mid"]) < ST_VIEW_HALF_DAYS)
+        res["view"] = _bin_series(t[near] - res["t_mid"], flat[near], -ST_VIEW_HALF_DAYS, ST_VIEW_HALF_DAYS, ST_VIEW_BINS)
+    return res
+
+
+def analyze_lightcurve(lc, tic_str, flares_csv=None, star=None, dumps=None, single_transit_search=False, periodic=True):
+    """Tek isik egrisini isler. Doner: scan_log alanlari + aday ise views/scalars, EB ise eb_row.
+
+    star: kuyruktan TIC v8 rad/teff/logg (FITS basligindan onceliklidir). single_transit_search: Track B, sonuc out["st"].
+    periodic=False: yalnizca Track B (tek gecis FLTI icin, BLS maliyeti olmadan).
+    """
     meta = getattr(lc, "meta", {}) or {}
     sector = meta.get("SECTOR")
     out = {
@@ -139,8 +185,10 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
         "depth_ppm": np.nan, "sector": int(sector) if sector is not None else "", "n_points": "", "noise_ppm": np.nan,
         "reason": "",
     }
-    r_star = _safe_float(meta.get("RADIUS"), 1.0)
-    teff = _safe_float(meta.get("TEFF"), 5500.0)
+    star = star or {}
+    r_star = _finite_or(star.get("rad"), _safe_float(meta.get("RADIUS"), 1.0))
+    teff = _finite_or(star.get("teff"), _safe_float(meta.get("TEFF"), 5500.0))
+    logg = _finite_or(star.get("logg"), _finite_or(meta.get("LOGG"), None))
 
     lc = lc.remove_nans().normalize()
     if len(lc) < 200:
@@ -150,6 +198,14 @@ def analyze_lightcurve(lc, tic_str, flares_csv=None):
     notes = [flare_note] if flare_note else []
     if len(lc) < 200:
         return {**out, "status": "too_few_points", "reason": ";".join(notes + [f"n={len(lc)} after flares"])}
+
+    if single_transit_search:
+        try:
+            out["st"] = _track_b(lc, r_star, logg, dumps)
+        except Exception as e:  # Track B hatasi Track A'yi durdurmamali
+            out["st"] = {"status": "st_error", "tag": f"{type(e).__name__}: {e}"[:120]}
+    if not periodic:
+        return {**out, "status": "track_b_only"}
 
     # Gecis 1: kaba duzlestirme -> BLS efemerisi
     t, f = _flatten(lc, PASS1_WINDOW_DAYS)
@@ -247,32 +303,50 @@ def process_batch(batch_size=None):
     os.makedirs(PENDING_DIR, exist_ok=True)
 
     limit = batch_size if batch_size is not None else BATCH_SIZE
-    cursor_file = os.path.join(DATA_DIR, "cursor.txt")
-    queue_file = os.path.join(DATA_DIR, "tic_queue.txt")
-    flares_csv = os.path.join(DATA_DIR, "flares.csv")
-    eb_csv = os.path.join(DATA_DIR, "eclipsing_binaries.csv")
-    scan_log = os.path.join(DATA_DIR, "scan_log.csv")
-    injection_log = os.path.join(DATA_DIR, "injection_log.csv")
+    v4 = QUEUE == "v4"
+    sfx = "_v4" if v4 else ""
+    cursor_file = os.path.join(DATA_DIR, f"cursor{sfx}.txt")
+    queue_file = os.path.join(DATA_DIR, "tic_queue_v4.csv" if v4 else "tic_queue.txt")
+    flares_csv = os.path.join(DATA_DIR, f"flares{sfx}.csv")
+    eb_csv = os.path.join(DATA_DIR, f"eclipsing_binaries{sfx}.csv")
+    scan_log = os.path.join(DATA_DIR, f"scan_log{sfx}.csv")
+    injection_log = os.path.join(DATA_DIR, f"injection_log{sfx}.csv")
+    st_csv = os.path.join(DATA_DIR, "single_transit_candidates.csv")
+    st_injection_log = os.path.join(DATA_DIR, "st_injection_log.csv")
+    scan_columns = SCAN_LOG_COLUMNS_V4 if v4 else SCAN_LOG_COLUMNS
 
     start_idx = int(open(cursor_file).read().strip()) if os.path.exists(cursor_file) else 0
     if not os.path.exists(queue_file):
-        print("Kuyruk dosyasi bulunamadi: data/tic_queue.txt")
+        print(f"Kuyruk dosyasi bulunamadi: {queue_file}")
         return
 
-    all_tics = [line.strip() for line in open(queue_file) if line.strip()]
-    batch_tics = all_tics[start_idx : start_idx + limit]
+    if v4:
+        queue = pd.read_csv(queue_file, dtype=str, keep_default_na=False)
+        batch_rows = queue.iloc[start_idx : start_idx + limit].to_dict("records")
+        batch_tics = [r["tic_id"] for r in batch_rows]
+        stars = {r["tic_id"]: {k: _safe_float(r.get(k), np.nan) for k in ("rad", "teff", "logg")} for r in batch_rows}
+    else:
+        all_tics = [line.strip() for line in open(queue_file) if line.strip()]
+        batch_tics = all_tics[start_idx : start_idx + limit]
+        stars = {}
 
     if not batch_tics:
         print("Kuyruk tamamlandi veya bos.")
         return
 
-    migrate_csv_columns(scan_log, SCAN_LOG_COLUMNS)
+    migrate_csv_columns(scan_log, scan_columns)
     migrate_csv_columns(injection_log, INJECTION_LOG_COLUMNS)
     run_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
-    print(f"MAST'tan {len(batch_tics)} hedef icin SPOC FITS adresleri toplu cekiliyor...")
-    url_map, dv_tics = fetch_spoc_urls(batch_tics)
-    print(f"Indirilecek SPOC hedef sayisi: {len(url_map)} | SPOC DV (TCE) gorulen: {len(dv_tics)}")
+    if v4:
+        # Kuyruk TESS-SPOC uri'sini zaten tasir: gecelik MAST URL sorgusu yok (satir basina; ayni TIC birden cok sektorde olabilir)
+        url_map, dv_tics = {}, set()
+        batch_uris = [r.get("data_uri", "") for r in batch_rows]
+    else:
+        print(f"MAST'tan {len(batch_tics)} hedef icin SPOC FITS adresleri toplu cekiliyor...")
+        url_map, dv_tics = fetch_spoc_urls(batch_tics)
+        print(f"Indirilecek SPOC hedef sayisi: {len(url_map)} | SPOC DV (TCE) gorulen: {len(dv_tics)}")
+    st_tics, st_views, st_t_mid, st_sector, st_uri = [], [], [], [], []
 
     collected_tics, collected_g, collected_l, collected_scalars, collected_sde = [], [], [], [], []
     collected_t0, collected_sector, collected_uri, collected_dv = [], [], [], []
@@ -280,20 +354,30 @@ def process_batch(batch_size=None):
     n_done = 0
     n_injected = 0
 
-    for tic_str in batch_tics:
+    for idx, tic_str in enumerate(batch_tics):
         if time.monotonic() - started > MAX_RUNTIME_SEC:
             print(f"Zaman butcesi doldu ({MAX_RUNTIME_SEC / 60:.0f} dk): {n_done}/{len(batch_tics)} yildiz islendi.")
             break
         n_done += 1
 
         lc = None
-        data_uri = url_map.get(tic_str)
+        dumps = None
+        data_uri = batch_uris[idx] if v4 else url_map.get(tic_str)
         if not data_uri:
             row = {"tic_id": tic_str, "status": "no_spoc_url"}
         else:
             try:
-                lc = download_lightcurve_from_uri(data_uri, timeout=25)
-                row = analyze_lightcurve(lc, tic_str, flares_csv) if lc is not None else {"tic_id": tic_str, "status": "download_fail"}
+                if v4:
+                    # Maskesiz oku: Desat (momentum dump) zamanlari Track B icin saklanir, hard maske kodda uygulanir
+                    raw = read_lightcurve_from_uri(data_uri, timeout=25, quality_bitmask="none")
+                    q = np.asarray(raw.quality.value, dtype=int)
+                    dumps = single_transit.dump_times(raw.time.value, q)
+                    lc = clean_lightcurve(raw[(q & TessQualityFlags.HARD_BITMASK) == 0])
+                    raw = None
+                else:
+                    lc = download_lightcurve_from_uri(data_uri, timeout=25)
+                row = analyze_lightcurve(lc, tic_str, flares_csv, star=stars.get(tic_str), dumps=dumps, single_transit_search=v4) \
+                    if lc is not None else {"tic_id": tic_str, "status": "download_fail"}
             except Exception as e:
                 stage = "download_fail" if "requests" in type(e).__module__ else "error"
                 row = {"tic_id": tic_str, "status": stage, "reason": f"{type(e).__name__}: {e}"[:200]}
@@ -315,8 +399,19 @@ def process_batch(batch_size=None):
             write_header = not os.path.exists(eb_csv) or os.path.getsize(eb_csv) == 0
             pd.DataFrame([row["eb_row"]]).to_csv(eb_csv, mode="a", header=write_header, index=False)
 
-        row.update(data_uri=data_uri or "", has_spoc_dv=tic_str in dv_tics, pipeline_version=PIPELINE_VERSION, run_utc=run_utc)
-        _append_csv(scan_log, row, SCAN_LOG_COLUMNS)
+        row.update(data_uri=data_uri or "", has_spoc_dv=tic_str in dv_tics if not v4 else "", pipeline_version=PIPELINE_VERSION, run_utc=run_utc)
+        st = row.get("st") or {}
+        row.update({"st_" + k: st.get(k, "") for k in ST_LOG_FIELDS})
+        if st.get("status") == "st_candidate":
+            _append_csv(st_csv, {**row, "r_star": (stars.get(tic_str) or {}).get("rad", ""),
+                                 "teff": (stars.get(tic_str) or {}).get("teff", "")}, ST_CANDIDATE_COLUMNS)
+            st_tics.append(tic_str)
+            st_views.append(st["view"])
+            st_t_mid.append(st["t_mid"])
+            st_sector.append(row["sector"] if row.get("sector", "") != "" else -1)
+            st_uri.append(data_uri)
+            print(f"[TEK GECIS] TIC {tic_str} | t={st['t_mid']:.3f} | {st['dur_h']} sa | {st['depth_ppm']:.0f} ppm | SES={st['ses']} (ters {st['ses_inv']}) {st['tag']}")
+        _append_csv(scan_log, row, scan_columns)
         status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
 
         # FLTI: yalnizca injection_log.csv'ye yazar; gercek tarama dosyalarina ve sayaclara dokunmaz
@@ -331,6 +426,16 @@ def process_batch(batch_size=None):
                 inj_row.update(pipeline_version=PIPELINE_VERSION, run_utc=run_utc)
                 _append_csv(injection_log, inj_row, INJECTION_LOG_COLUMNS)
                 n_injected += 1
+            if v4:
+                try:
+                    st_rows = run_single_transit_injections(lc, tic_str, row, deadline=deadline, star=stars.get(tic_str), dumps=dumps)
+                except Exception as e:
+                    print(f"Tek gecis FLTI uyarisi TIC {tic_str}: {type(e).__name__}: {e}")
+                    st_rows = []
+                for inj_row in st_rows:
+                    inj_row.update(pipeline_version=PIPELINE_VERSION, run_utc=run_utc)
+                    _append_csv(st_injection_log, inj_row, ST_INJECTION_LOG_COLUMNS)
+                    n_injected += 1
         lc = None
         gc.collect()
 
@@ -351,6 +456,20 @@ def process_batch(batch_size=None):
             pipeline_version=np.array(PIPELINE_VERSION),
         )
         print(f"Kaydedildi: {out_npz} ({len(collected_tics)} aday)")
+
+    if st_tics:
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M")
+        out_npz = os.path.join(PENDING_DIR, f"st_batch_{stamp}.npz")
+        np.savez_compressed(
+            out_npz,
+            tic_ids=np.array(st_tics),
+            views=np.array(st_views, dtype=np.float32),  # +-1.5 g, 301 kutu, detrend edilmis aki
+            t_mid=np.array(st_t_mid, dtype=np.float64),
+            sector=np.array(st_sector, dtype=np.int16),
+            data_uri=np.array(st_uri),
+            pipeline_version=np.array(PIPELINE_VERSION),
+        )
+        print(f"Kaydedildi: {out_npz} ({len(st_tics)} tek gecis adayi)")
 
     print("Durum ozeti:", ", ".join(f"{k}={v}" for k, v in sorted(status_counts.items())))
     print(f"FLTI enjeksiyonu: {n_injected}")

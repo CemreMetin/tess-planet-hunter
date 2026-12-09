@@ -12,7 +12,8 @@ from pipeline.injection import a_over_rstar
 DUR_GRID_H = np.array([1.5, 2.5, 4.0, 6.0, 8.0, 10.0])
 P_CEIL_DAYS = 730.0  # T_max: bu periyotta b=0 dairesel gecis suresi
 T_MAX_MARGIN = 1.2  # (1 + Rp/R*) ve hafif eksantriklik payi
-SES_MIN = 7.0  # baslangic degeri; ses_inv dagilimiyla (gercek yildizlar) yeniden ayarlanacak
+# 125 S85/86 M/K cucesi (AltaiPony maskeli): ses_inv medyan 4.4, p90 7.9, p95 10.2; 8.0'da veto sonrasi 0 yanlis aday
+SES_MIN = 8.0
 DEPTH_MIN_PPM = 500.0
 MAX_RP_EARTH = 22.0
 OOT_INNER, OOT_OUTER = 0.75, 4.0  # yerel taban halkasi, sure katlari
@@ -24,7 +25,7 @@ SPIKE_DROP = 2
 SYM_Z_MAX = 3.0
 STEP_Z_MAX = 3.0
 SAP_RATIO_MIN = 0.5
-BKG_Z_MAX = 3.5
+BKG_Z_MAX = 4.0  # TIC 77355986 sacilan isik 4.8, TOI-1899 b 0.8-1.1; ~45 noktada beyaz gurultu asimi ~%0.3
 UNIQUE_MASK = 2.5  # sure katlari
 MULTI_RATIO, MULTI_SES = 0.7, 7.0
 NOISY_RATIO, NOISY_N = 0.65, 4
@@ -188,11 +189,16 @@ def search(t, f, r_star=1.0, logg=None, sap=None, bkg=None, dumps=None):
         res["sap_ratio"] = round(sap_d / d, 2)
         if res["sap_ratio"] < SAP_RATIO_MIN:
             return veto("sap_missing")
-    if bkg is not None and np.isfinite(bkg[oot_l | oot_r]).sum() >= MIN_OOT:
-        b_oot = bkg[oot_l | oot_r]
-        b_sig = 1.4826 * float(np.nanmedian(np.abs(b_oot - np.nanmedian(b_oot))))
+    ring = (oot_l | oot_r) & np.isfinite(bkg) if bkg is not None else None
+    if ring is not None and ring.sum() >= MIN_OOT and (inn & np.isfinite(bkg)).any():
+        # Yerel 2. derece trend cikar (sacilan isik egimi sulandirmasin); kutudaki en buyuk |artik| / halka sigmasi.
+        # Ortalama/sqrt(n) degil: arka plan artiklari korelasyonlu, gercek gezegende (TOI-1899) de 3.5-5.6 veriyordu.
+        coef = np.polyfit(t[ring] - tm, bkg[ring], 2)
+        r_ring = bkg[ring] - np.polyval(coef, t[ring] - tm)
+        b_sig = 1.4826 * float(np.median(np.abs(r_ring - np.median(r_ring))))
+        r_in = bkg[inn & np.isfinite(bkg)] - np.polyval(coef, t[inn & np.isfinite(bkg)] - tm)
         if b_sig > 0:
-            res["bkg_z"] = round((float(np.nanmean(bkg[inn])) - float(np.nanmedian(b_oot))) / b_sig, 2)
+            res["bkg_z"] = round(float(np.max(np.abs(r_in))) / b_sig, 2)
             if res["bkg_z"] > BKG_Z_MAX:
                 return veto("background")
 

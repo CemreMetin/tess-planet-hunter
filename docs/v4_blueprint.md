@@ -37,6 +37,12 @@
 - Vetter FFI support (shared SPOC + TESS-SPOC product helper) ships with this step.
 - Expectation: Track A mostly re-finds TOIs (QLP / SPOC-FFI already search Tmag ≤ 13.5); Track B is the discovery engine.
 
+- Implemented: `scripts/build_queue_v4.py` → `data/tic_queue_v4.csv` (S85–S86, 6,667 M/K dwarfs, 3 known controls). TESS-SPOC HLSP is released only up to **S86** as of 2026-12 (S87+ return 0 rows); ~160k targets/sector, ~3.5 % pass the M/K cut.
+- Worker `QUEUE=v4`: per-row `data_uri`, unmasked read → Desat times → hard mask in code; outputs `scan_log_v4.csv` (+`st_*` columns), `single_transit_candidates.csv`, `st_injection_log.csv`, `pending_candidates/st_batch_*.npz`; v3 files untouched.
+- Calibration (125 S85/86 stars, AltaiPony on): `ses_inv` median 4.4, p90 7.9, p95 10.2, max 18.9 → `SES_MIN = 8.0` (0 false candidates after vetoes). Background veto changed to peak |residual| after a local quadratic (mean/√n flagged TOI-1899 b at 3.5–5.6; peak: planet 0.8–1.1, scattered-light systematic 4.8) → `BKG_Z_MAX = 4.0`.
+- Positive control TOI-1899 b (TIC 172370679, TESS-SPOC 200 s): recovered in S81 (3515.560 vs 3515.555 predicted) and S82 (3544.644 vs 3544.645); S75 transit sits 0.04 d before a data gap → excluded by the 0.5 d edge rule (known recall cost).
+- Throughput: ~16 s/star end-to-end incl. FLTI (download 2.2 s, AltaiPony 6 s, BLS 2 s, Track B 0.1 s) → ~130–190 stars per 35-min night.
+
 **Step 4 — Single-transit dossier mode: PARKED** until CI produces a real single-transit candidate (needs TESSCut centroid; QLP out of scope).
 
 ---

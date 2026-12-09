@@ -128,7 +128,14 @@ def run_one(tic, period=None, t0=None, dur_h=None, outdir=DOSSIER_DIR):
         ms[k] = ms[k][ok]
     ms["flux"] = flat[ok]
     meta = ms["meta"] or {}
-    sc = multisector.sector_consistency(ms["time"], ms["flux"], ms["flux_err"], ms["sector"], P, T0, dur)
+    sc_t, sc_f, sc_e, sc_s = ms["time"], ms["flux"], ms["flux_err"], ms["sector"]
+    if ms["extra"]:  # TESS-SPOC dolgu sektorleri: yalnizca tutarlilik tablosu
+        x = ms["extra"]
+        xflat = multisector.flatten_sector(x["time"], x["raw"], P, T0, dur)
+        ok = np.isfinite(xflat)
+        sc_t, sc_f = np.concatenate([sc_t, x["time"][ok]]), np.concatenate([sc_f, xflat[ok]])
+        sc_e, sc_s = np.concatenate([sc_e, x["flux_err"][ok]]), np.concatenate([sc_s, x["sector"][ok]])
+    sc = multisector.sector_consistency(sc_t, sc_f, sc_e, sc_s, P, T0, dur)
     ra, dec, tmag = float(meta.get("RA_OBJ")), float(meta.get("DEC_OBJ")), meta.get("TESSMAG")
     print(f"  rafine: P={P:.6f} T0={T0:.5f} dur={dur * 24:.2f}h depth={best['depth'] * 1e6:.0f}ppm alias=x{best['alias']}")
 
@@ -153,7 +160,8 @@ def run_one(tic, period=None, t0=None, dur_h=None, outdir=DOSSIER_DIR):
         "vetter_version": VETTER_VERSION,
         "initial_ephemeris": {"period": period, "t0": t0, "dur_h": dur_h, "source": src},
         "refined": best, "aliases": aliases,
-        "multisector": {k: ms[k] for k in ("sectors", "all_sectors", "n_available", "crowdsap", "crowdsap_audit", "has_spoc_dv")},
+        "multisector": {k: ms[k] for k in ("sectors", "all_sectors", "n_available", "crowdsap", "crowdsap_audit", "has_spoc_dv",
+                                           "provenance", "extra_sectors")},
         "sector_consistency": sc, "catalog": cm, "catalog_summary": catalogs.summarize(cm), "flux": fs, "gaia": g, "centroid": cen,
     }
     result["verdict"] = decide(result)
@@ -193,7 +201,8 @@ def exofop_note(r):
     lpp = f"LPP={fs['lpp']['norm_lpp']:.2f}" if fs["lpp"]["norm_lpp"] is not None else "LPP n/a"
     leo = "LEO-Vetter FA/FP passed" if not (fs["leo"]["FA"] or fs["leo"]["FP"]) else \
         f"LEO-Vetter flags: {len(fs['leo']['FA'])} FA, {len(fs['leo']['FP'])} FP"
-    return (f"Transit-like signal in TESS SPOC 2-min PDCSAP, sectors {','.join(map(str, r['multisector']['sectors']))}. "
+    product = "TESS SPOC 2-min" if r["multisector"].get("provenance", "SPOC") == "SPOC" else "TESS-SPOC FFI"
+    return (f"Transit-like signal in {product} PDCSAP, sectors {','.join(map(str, r['multisector']['sectors']))}. "
             f"P={_pm(p['period'], '.6f')} d, Epoch={p['t0']['value'] + BTJD_OFFSET:.5f} ± {p['t0']['sigma']:.5f} BJD_TDB, "
             f"depth={_pm(p['depth_ppm'], '.0f')} ppm, duration={_pm(p['dur_h'], '.3f')} h. "
             f"{leo}; {lpp}; {cen}; SG1 dm_max={r['gaia']['dm_sg1']:.2f} mag; "
@@ -225,7 +234,8 @@ def write_markdown(r, path):
     L += ["", "Sorgu durumu: " + ", ".join(f"{k}={s}" for k, s in r["catalog"]["status"].items()),
           f"SPOC DV (TCE) urunu: {ms['has_spoc_dv']}", "",
           "## Coklu sektor & CROWDSAP", "",
-          f"Kullanilan sektorler: {ms['sectors']} (mevcut {ms['n_available']}: {ms['all_sectors']})", "",
+          f"Kullanilan sektorler ({ms.get('provenance', 'SPOC')}): {ms['sectors']} (mevcut {ms['n_available']}: {ms['all_sectors']})"
+          + (f"; yalnizca tutarlilik tablosu icin TESS-SPOC FFI: {ms['extra_sectors']}" if ms.get("extra_sectors") else ""), "",
           "CROWDSAP: " + ", ".join(f"S{k}={v:.3f}" if v is not None else f"S{k}=?" for k, v in ms["crowdsap"].items())
           + f" — {ms['crowdsap_audit']['warning'] or 'tutarli'}", "",
           "## Sektor tutarliligi", "", "| Sektor | Gecis | Nokta | Derinlik (ppm) | Hata (ppm) | SNR | Hata yontemi |", "|---|---|---|---|---|---|---|"]

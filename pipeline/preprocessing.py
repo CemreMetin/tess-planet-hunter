@@ -11,49 +11,54 @@ MAST_DOWNLOAD_URL = "https://mast.stsci.edu/api/v0.1/Download/file"
 DV_SUFFIXES = ("_dvt.fits", "_dvr.xml", "_dvr.pdf", "_dvs.pdf", "_dvm.pdf")
 
 
-def fetch_spoc_urls(tic_ids, chunk_size=25, max_retries=3):
-    """TIC listesi icin MAST'tan toplu halde SPOC *_lc.fits URL'lerini ceker (kucuk parca + retry).
+COLLECTION = {"SPOC": "TESS", "TESS-SPOC": "HLSP"}  # TESS-SPOC FFI egrileri HLSP koleksiyonunda
 
-    Her TIC icin en erken sektorun 120 s dosyasi secilir (deterministik).
-    Doner: (url_map, dv_tics) — dv_tics: ayni yanitta SPOC DV urunu (TCE) gorulen TIC'ler (ek sorgu yok).
+
+def query_lc_products(provenance="SPOC", max_retries=3, **criteria):
+    """MAST isik egrisi urunleri (SPOC: 120 s hedef; TESS-SPOC: 200/600/1800 s FFI).
+
+    Doner: (rows, dv_tics); rows = [(tic, sektor, uri, exptime_s)], dv_tics = SPOC DV (TCE) urunu gorulen TIC'ler.
     """
-    best = {}  # tic -> (sektor, dataURL)
-    dv_tics = set()
+    for attempt in range(1, max_retries + 1):
+        try:
+            obs = Observations.query_criteria(obs_collection=COLLECTION[provenance], provenance_name=provenance,
+                                              dataproduct_type="timeseries", **criteria)
+            break
+        except Exception as e:
+            print(f"MAST sorgu uyarisi ({provenance}, deneme {attempt}/{max_retries}): {e}")
+            if attempt == max_retries:
+                raise
+            time.sleep(2 * attempt)
+    rows, dv_tics = [], set()
+    for row in obs:
+        tic = str(row["target_name"]).strip().lstrip("0")
+        url = str(row["dataURL"]) if row["dataURL"] else ""
+        if tic and url.endswith(DV_SUFFIXES):
+            dv_tics.add(tic)
+        # "_lc.fits": SPOC 120 s ve TESS-SPOC; 20 s urunler "-a_fast-lc.fits" ile biter
+        if tic and url.endswith("_lc.fits") and row["sequence_number"] is not np.ma.masked:
+            exp = row["t_exptime"]
+            rows.append((tic, int(row["sequence_number"]), url, float(exp) if exp is not np.ma.masked else np.nan))
+    return rows, dv_tics
+
+
+def fetch_spoc_urls(tic_ids, chunk_size=25, max_retries=3):
+    """TIC listesi icin SPOC *_lc.fits URL'leri (kucuk parca + retry). Her TIC icin en erken sektor (deterministik).
+
+    Doner: (url_map, dv_tics).
+    """
+    best, dv_tics = {}, set()
     tic_strs = [str(t).strip() for t in tic_ids]
-
     for i in range(0, len(tic_strs), chunk_size):
-        chunk = tic_strs[i : i + chunk_size]
-        obs = None
-        for attempt in range(1, max_retries + 1):
-            try:
-                obs = Observations.query_criteria(
-                    obs_collection="TESS",
-                    provenance_name="SPOC",
-                    dataproduct_type="timeseries",
-                    target_name=chunk,
-                )
-                break
-            except Exception as e:
-                print(f"MAST toplu sorgu uyarisi (parca {i}, deneme {attempt}/{max_retries}): {e}")
-                if attempt < max_retries:
-                    time.sleep(2 * attempt)
-
-        if obs is None or len(obs) == 0:
+        try:
+            rows, dv = query_lc_products("SPOC", max_retries, target_name=tic_strs[i : i + chunk_size])
+        except Exception:
             continue
-        for row in obs:
-            tic = str(row["target_name"]).strip().lstrip("0")
-            data_url = str(row["dataURL"]) if row["dataURL"] else ""
-            if tic and data_url.endswith(DV_SUFFIXES):
-                dv_tics.add(tic)
-            # "_lc.fits" = 120 s SPOC; 20 s urunler "-a_fast-lc.fits", DV raporlari "_dvt.fits" ile biter
-            if not tic or not data_url.endswith("_lc.fits"):
-                continue
-            # En erken sektor (esitlikte URL sirasi): MAST satir sirasi degisse de ayni dosya secilir
-            seq = row["sequence_number"]
-            key = (int(seq) if seq is not np.ma.masked else 10**6, data_url)
+        dv_tics |= dv
+        for tic, seq, url, _ in rows:
+            key = (seq, url)  # MAST satir sirasi degisse de ayni dosya secilir
             if tic not in best or key < best[tic]:
                 best[tic] = key
-
     return {tic: key[1] for tic, key in best.items()}, dv_tics
 
 
@@ -66,10 +71,12 @@ def clean_lightcurve(lc):
 
 
 def download_lightcurve_from_uri(data_uri, timeout=25):
-    """Tek bir MAST FITS dosyasini kisa timeout ile indirip LightCurve olarak okur ve gecici dosyayi siler.
+    """Tek MAST FITS dosyasi -> temiz LightCurve. quality_bitmask="hard": momentum dump ve sacilan isik dahil atilir."""
+    return clean_lightcurve(read_lightcurve_from_uri(data_uri, timeout, "hard"))
 
-    quality_bitmask="hard": momentum dump (bit 6) ve sacilan isik (bit 13) dahil supheli kadanslar atilir.
-    """
+
+def read_lightcurve_from_uri(data_uri, timeout=25, quality_bitmask="hard"):
+    """Indirir, okur (temizlemeden), gecici dosyayi siler. "none": QUALITY dizisi (Desat zamanlari) korunur."""
     resp = requests.get(MAST_DOWNLOAD_URL, params={"uri": data_uri}, timeout=timeout)
     resp.raise_for_status()
 
@@ -77,7 +84,7 @@ def download_lightcurve_from_uri(data_uri, timeout=25):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(resp.content)
-        return clean_lightcurve(lk.read(tmp_path, quality_bitmask="hard"))
+        return lk.read(tmp_path, quality_bitmask=quality_bitmask)
     finally:
         if os.path.exists(tmp_path):
             try:
