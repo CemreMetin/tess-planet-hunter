@@ -47,6 +47,17 @@ def test_gap_edge_dip_excluded_before_peak_pick():
     assert r["status"] == "st_candidate" and abs(r["t_mid"] - T_TR) < 0.05, r
 
 
+def test_short_downlink_gap_edge_excluded():
+    """S85/86 0.21 g downlink boslugu sol kenarindaki artefakt dislanmali."""
+    t, f = _lc()
+    gap_start = 2019.6
+    keep = (t < gap_start) | (t > gap_start + 0.21)
+    t, f = t[keep], f[keep]
+    f[(t > gap_start - 0.15) & (t < gap_start)] -= 4000e-6
+    r = _run(t, f)
+    assert r["status"] != "st_candidate" and not abs(r["t_mid"] - (gap_start - 0.07)) < 0.5, r
+
+
 def test_two_point_spike_rejected():
     t, f = _lc()
     i = int(np.searchsorted(t, T_TR))
