@@ -42,7 +42,7 @@ Saving raw NASA FITS files in Git would blow up the repo in days, and feeding no
 
 ```mermaid
 flowchart TD
-    A[10,000 TESS Stars<br/>data/tic_queue.txt] --> B[Nightly GitHub Actions<br/>~230-300 Stars / Night]
+    A[TESS Star Queue<br/>v4: data/tic_queue_v4.csv] --> B[Nightly GitHub Actions<br/>~230-300 Stars / Night]
     B --> C[Remove Stellar Flares<br/>AltaiPony -> flares.csv]
     C --> D[Search Periodic Dips<br/>Box Least Squares + Veto Checks]
     D -->|Binary Stars| E[data/eclipsing_binaries.csv]
@@ -51,37 +51,49 @@ flowchart TD
     G --> H[Keyboard Triage UI<br/>Right: Verify · Down: Reject · Up: Flag]
 ```
 
-- **Stage 1 — Nightly Cloud Filter (Automated):** Every night GitHub Actions picks up where it left off in the star queue (`data/cursor.txt`), downloads one TESS sector for each of the next ~230–300 stars, cuts out flares, and searches for repeating dips. Every star's outcome goes into `data/scan_log.csv`, and only the few-kilobyte vectors of the survivors are committed back, never the raw FITS files. *Under the hood: scheduled for 03:00 UTC (GitHub's queue usually starts it later) with a 35-minute budget; flares masked up to 10% of the curve; Box Least Squares limited to `P <= 11 d` and `duration / P < 0.10`; two-pass transit-masked detrending.*
-- **Stage 2 — Ranking & Local 1D CNN (`AstroNet1D`):** Candidates are ranked by signal strength (**SDE**) by default. My small PyTorch CNN scores each one too, but for now its score is shown only as a second opinion, until it earns its place back (see the reality check below).
+- **Stage 1 — Nightly Cloud Filter (Automated):** Every night GitHub Actions picks up where it left off in the star queue (`data/cursor_v4.txt` in v4), downloads one TESS sector for each of the next ~230–300 stars, cuts out flares, and searches for repeating dips. Every star's outcome goes into `data/scan_log_v4.csv` (v3 history stays frozen in `data/scan_log.csv`), and only the few-kilobyte vectors of the survivors are committed back, never the raw FITS files. *Under the hood: scheduled for 03:00 UTC (GitHub's queue usually starts it later) with a 35-minute budget; flares masked up to 10% of the curve; Box Least Squares limited to `P <= 11 d` and `duration / P < 0.10`; two-pass transit-masked detrending.*
+- **Stage 2 — Ranking & Local 1D CNN (`AstroNet1D`):** Candidates are ranked by signal strength (**SDE**) by default. My small PyTorch CNN scores each one too, but for now its score is shown only as a second opinion, until it earns its place back (see the v1 model notes below).
 - **Stage 3 — Sunday Keyboard Review (`triage.py`):** A fast dark-mode window shows unreviewed candidates one by one with both SDE and AI score. `Right` verifies, `Down` rejects (or `1`–`5` to tag a quick reason), `Up` flags for ExoFOP-TESS follow-up, and `Left` undoes if I hit the wrong key.
 
----
-
-## Model Results & Lessons Learned
-
-I trained the model on **500 labeled NASA TESS stars** (`250` planet candidates, `250` false positives) pulled from the NASA Exoplanet Archive (`toi` catalog), using a strict **70% train / 15% validation / 15% test** split with feature scaling fit *only* on the training set.
-
-| Metric (Unseen Test Set, n=75) | Result |
-| :--- | :---: |
-| Validation ROC-AUC | **0.836** |
-| Test ROC-AUC | **0.785** |
-| Test Precision (Planet Candidates) | **81.5%** |
-| Avg. Score on Real Planets vs. False Alarms | **59.2% vs. 32.1%** |
-
-> **Field reality check:** That `81.5%` offline precision was measured on bright NASA TOI catalog stars (`PC` vs. `FP`) and did **not** transfer to noisy field data (`~16%` in Hunt #1, since the initial v1 model never trained on BLS noise peaks). Because of that, the pipeline now **ranks candidates by SDE by default** and keeps the CNN score as a reference until enough field negatives accumulate for a fair retraining benchmark. Also note the scientific ceiling of the current design: scanning a **single TESS sector** per star is great for independent, zero-cost recovery and verification, whereas discovering brand-new faint planets NASA missed generally requires multi-sector stitching.
-
-A few real bugs I hit and fixed along the way:
-- **Flattening window trap:** Early on I used `window_length=101` for 2-minute TESS data — which is only ~3.3 hours! That accidentally smoothed away real 2–6 hour planet transits. Increasing it to `501` (~16.7 hours) immediately jumped my unseen test AUC from `0.67` to `0.785`.
-- **Overfitting on small data:** My first CNN had ~140k parameters for a few hundred stars. Switching to a compact `16.4k`-parameter architecture with `AdaptiveAvgPool + AdaptiveMaxPool` closed the gap between validation and test scores.
-- **Keeping CI fast & free:** GitHub Actions doesn't need PyTorch to scan stars, so I split dependencies into `requirements-worker.txt` (lightweight astronomy tools) and `requirements.txt` (full local ML setup).
+**What changed in v4:** v1–v3 scanned the 2018 Sector 1 SPOC 2-min stars, the most mined data in TESS history, so new candidates were rare. v4 scans 200 s TESS-SPOC FFI light curves of M/K dwarfs from Sectors 85–86, adds a single-transit search (Track B, `pipeline/single_transit.py`) for long-period planets that BLS cannot fold, and sends survivors to a local multi-sector vetter (Phase B: centroids, Gaia neighbors, per-sector depths, LEO-Vetter) that builds a dossier per candidate. Design notes: [docs/v3_blueprint.md](docs/v3_blueprint.md), [docs/v4_blueprint.md](docs/v4_blueprint.md).
 
 ---
 
-## Field Log & First Real Recoveries
+## The v1 Model, Briefly
 
-On **Hunt #1 (2026-11-29)** — after scanning the first **925 stars** — the pipeline independently recovered **3 confirmed exoplanets** blind: **WASP-119 b**, **WASP-46 b**, and **WASP-112 b**, plus an unresolved non-TOI candidate (**`TIC 150101472`**). A post-mortem audit right afterward revealed that my v1 CNN was actually losing to a 2-line physics filter and that unmasked detrending was crushing transit depths by 28–63%. **Pipeline v2** fixed both on the same day: depth errors on the three planets dropped to **5–8%**, and on a fresh out-of-sample test of **80 unseen stars**, false-alarm candidates dropped from **5 to 3** (with per-star outcomes now logged in `data/scan_log.csv`).
+The v1 CNN reached a test ROC-AUC of `0.785` and `81.5%` precision on bright NASA TOI stars, then dropped to about `16%` precision on real field data, where it had never seen BLS noise peaks. Since then candidates are ranked by SDE and the CNN score is only a second opinion; the full story and the bugs are in [docs/hunt_log.md](docs/hunt_log.md).
 
-Read the full Sunday-by-Sunday story (wins, bugs, audits, and fixes) in [docs/hunt_log.md](docs/hunt_log.md).
+---
+
+## Results
+
+### Blind recovery of known planets
+- **Blind scan (v1–v3, 3,295 Sector 1 stars):** recovered 4 confirmed hot Jupiters (`WASP-46 b`, `WASP-111 b`, `WASP-112 b`, `WASP-119 b`) and 1 NASA sub-Neptune candidate (`TOI-4315.01`). "Recovered" means the pipeline found them without being told where to look; they were already known.
+- **Positive control (v4, not blind):** `TOI-1899 b` was run on purpose to test the single-transit search. Its S81 and S82 transits (200 s FFI) were recovered within 0.005 d of the predicted times; an S75 transit next to a data gap is excluded by design.
+
+### A v1 mystery, closed: `TIC 150101472`
+Hunt #1's "unresolved" non-TOI candidate turned out not to be a planet. The Phase B vetter measured a 30.77" difference-image centroid shift (5.85σ) and a significant secondary eclipse (`sig_sec = 17.08`). The dips come from `TIC 150101476`, a known TESS eclipsing binary 31.27" away. Killing your own best candidate is less fun than finding a planet, but it is most of the job.
+
+### An uncatalogued candidate: `TIC 65575657`
+Found by v4 (2,800 of 6,667 M/K dwarfs scanned so far), then audited by hand. It is a **candidate**, not a validated planet.
+
+| Parameter | Value |
+|---|---|
+| Period | `5.1878696 ± 0.0000096 d` |
+| T0 | `2460648.86799 ± 0.00126 BJD_TDB` |
+| Depth | `2141 +109/−101 ppm` |
+| Duration (T14) | `2.49 ± 0.07 h` |
+| Radius | `3.67 ± 0.40 R⊕` (a sub-Neptune) |
+| Transits used | 6 (S18 + S86). 7 fall in usable data; one S18 event is excluded because it sits next to a data gap with a centroid excursion ~25× larger than the others |
+| Independent check | all 6 transits also visible in the independent QLP light curves |
+| TRICERATOPS | `FPP = 0.028 ± 0.003`, `NFPP = 0.0088` → "likely planet". **Not validated:** the bar is FPP < 0.015 and NFPP < 0.001 |
+| Known caveat | Gaia `RUWE = 1.25`: an unresolved companion closer than ~2" is not excluded; needs high-resolution imaging |
+| Catalogs | 0 TOI / CTOI within 3' as of 2026-12-09 |
+
+ExoFOP status: CTOI submission pending account approval. Full audit (per-transit depths, centroid tests, neighbor astrometry, open items): [docs/results/TIC_65575657_audit.md](docs/results/TIC_65575657_audit.md).
+
+### Cosmic curiosity: `TIC 21099038`
+The single-transit search found a clean, symmetric `−11,000 ppm` dip in S85 with no centroid shift. The TESSCut 11×11 difference image showed why: a bright point source appeared in empty sky inside the SPOC background annulus, the background got over-subtracted, and the star appeared to dim. Most likely a Solar System asteroid passing through. I went looking for planets and caught a rock photobombing the background.
 
 ---
 
@@ -105,6 +117,8 @@ pip install -r requirements.txt
 ```
 
 ### 2. Build your star queue & train the model (one-time setup)
+> These steps set up the v1–v3 pipeline. The nightly job now runs v4 (`QUEUE: v4`), whose queue comes from `python scripts/build_queue_v4.py`.
+
 ```bash
 # Pull 10,000 real TESS SPOC star IDs from MAST
 python scripts/build_queue.py --count 10000
@@ -141,6 +155,7 @@ python triage.py
 │   ├── preprocessing.py                 # Fast batch MAST downloader & view binning
 │   ├── vetos.py                         # Odd-even, radius & secondary eclipse filters
 │   ├── injection.py                     # Flux-level transit injection completeness checks
+│   ├── single_transit.py                # v4 Track B: single-transit (long-period) search
 │   └── worker.py                        # Nightly scanner (AltaiPony + BLS)
 ├── ai/
 │   ├── prepare_data.py                  # NASA TOI training dataset builder
@@ -152,15 +167,21 @@ python triage.py
 │   └── predict.py                       # Ranks & scores nightly batches for triage
 ├── vetting/                             # Deeper single-candidate checks (centroid, Gaia neighbors, multi-sector) -> dossier
 ├── scripts/
-│   ├── build_queue.py                   # Generates data/tic_queue.txt from MAST
+│   ├── build_queue.py                   # v1–v3 queue: data/tic_queue.txt from MAST
+│   ├── build_queue_v4.py                # v4 queue: TESS-SPOC FFI M/K dwarfs -> data/tic_queue_v4.csv
 │   ├── check_known_targets.py           # Re-runs the worker on known planets (regression / recall check)
 │   ├── export_candidates_grid.py        # Exports a contact-sheet grid figure of candidates
 │   └── make_cheat_sheet.py              # Generates docs/triage_cheat_sheet.png
-├── docs/hunt_log.md                     # Sunday-by-Sunday field log
+├── docs/
+│   ├── hunt_log.md                      # Sunday-by-Sunday field log
+│   ├── v3_blueprint.md, v4_blueprint.md # Design notes for each pipeline version
+│   └── results/                         # Public candidate audits (TIC 65575657)
 ├── tests/                               # Offline tests (injection, vetting, predict)
 ├── triage.py                            # Dark-mode keyboard candidate reviewer
 ├── requirements.txt                     # Local environment (PyTorch + Astronomy)
-└── requirements-worker.txt              # Lightweight CI environment (no PyTorch)
+├── requirements-worker.txt              # Lightweight CI environment (no PyTorch)
+├── requirements-vet.txt                 # Local Phase B vetter environment
+└── CITATION.cff                         # How to cite this repo
 ```
 
 ---
@@ -168,4 +189,5 @@ python triage.py
 ## Credits
 - Satellite data from the **NASA TESS Mission** via **MAST** and the **NASA Exoplanet Archive**.
 - 1D CNN architecture inspired by **AstroNet** (Shallue & Vanderburg, 2018).
-- Built and iterated with AI pair-programming via **Google Antigravity**.
+- Part of the code was written with AI coding assistants; the research questions, data vetting, interpretations, and mistakes are mine.
+- Cemre Metin Karademir · [cemremetin.xyz](https://cemremetin.xyz) · ORCID [0009-0009-1407-9980](https://orcid.org/0009-0009-1407-9980)

@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "TESS Planet Hunter"
+type: software
+authors:
+  - given-names: "Cemre Metin"
+    family-names: "Karademir"
+    orcid: "https://orcid.org/0009-0009-1407-9980"
+repository-code: "https://github.com/CemreMetin/tess-planet-hunter"
+license: MIT
+abstract: >-
+  A zero-cost nightly GitHub Actions pipeline that searches NASA TESS light
+  curves for transiting planets, with a local multi-sector vetter for the
+  survivors. It recovered known planets in a blind scan and produced one
+  uncatalogued planet candidate (TIC 65575657).
+keywords:
+  - exoplanets
+  - TESS
+  - transit search
+  - astronomy

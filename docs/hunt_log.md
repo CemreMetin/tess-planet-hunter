@@ -36,6 +36,8 @@ Even though these are known worlds, watching a zero-cost GitHub Actions pipeline
 
 ### The Unresolved Mystery: `TIC 150101472`
 
+> **Update (2026-12):** Solved, not a planet. The Phase B pixel-level vetter found a 30.77" difference-image centroid shift (5.85σ) and a significant secondary eclipse (`sig_sec = 17.08`); the source is the known TESS eclipsing binary `TIC 150101476`, 31.27" away.
+
 - **Candidate #18:** `P = 3.278 d` | Duration: `2.40 h` | Depth: `1,000 ppm` | `Rp = 0.43 R_Jup` (~Saturn-sized) | AI Score: `52.2%`
 - Unlike the three WASP planets above, **`TIC 150101472` does not have an official TOI designation** (only flagged in citizen-science discussions like Planet Hunters TESS).
 - The dip is clean and periodic, though slightly **V-shaped** — which often points to a grazing transit or a background eclipsing binary. Kept in `flagged_candidates.csv` for closer inspection on [ExoFOP-TESS](https://exofop.ipac.caltech.edu/tess/target.php?id=150101472).
