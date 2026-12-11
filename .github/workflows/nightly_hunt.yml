@@ -8,14 +8,19 @@ on:
       max_runtime_min:
         description: 'Tarama zaman butcesi (dk)'
         required: false
-        default: '35'
+        default: '110'
       batch_size:
         description: 'Kosu basina en fazla yildiz'
         required: false
-        default: '300'
+        default: '1000'
 
 permissions:
   contents: write
+
+# Ayni kuyruk imlecini iki kosu birden ilerletmesin
+concurrency:
+  group: nightly-hunt
+  cancel-in-progress: false
 
 jobs:
   hunt:
@@ -42,8 +47,8 @@ jobs:
       - name: Gece Taramasini Calistir
         env:
           QUEUE: v4
-          MAX_RUNTIME_MIN: ${{ inputs.max_runtime_min || '35' }}
-          BATCH_SIZE: ${{ inputs.batch_size || '300' }}
+          MAX_RUNTIME_MIN: ${{ inputs.max_runtime_min || '110' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '1000' }}
         run: |
           python -m pipeline.worker
 
