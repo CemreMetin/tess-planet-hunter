@@ -70,12 +70,17 @@ def _local_residual(t, y, t_mid, dur, deg):
     return r, _robust_sigma(r[ring])
 
 
+def edge_distance(t, t_mid):
+    """Days from t_mid to the nearest sector edge or edge of a gap longer than GAP_MIN_DAYS."""
+    gaps = np.where(np.diff(t) > GAP_MIN_DAYS)[0]
+    edges = np.concatenate([[t.min(), t.max()], t[gaps], t[gaps + 1]])
+    return np.min(np.abs(edges - t_mid))
+
+
 def st_category(t, flux, bkg, c1, c2, t_mid, dur, ses, ses_inv, ses_2nd):
     """(category, reason) for one single-transit event. flux: normalised PDCSAP; bkg: SAP_BKG / median(SAP_FLUX), so a
     background excess and a flux deficit are both fractions of the star's flux; c1, c2: MOM_CENTR columns."""
-    gaps = np.where(np.diff(t) > GAP_MIN_DAYS)[0]
-    edges = np.concatenate([[t.min(), t.max()], t[gaps], t[gaps + 1]])
-    edge = np.min(np.abs(edges - t_mid))
+    edge = edge_distance(t, t_mid)
     if edge < EDGE_DAYS:
         return "gap_edge", f"{edge * 24:.1f} h from a gap or sector edge"
     win = np.abs(t - t_mid) < 0.5

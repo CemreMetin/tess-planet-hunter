@@ -57,3 +57,13 @@ def test_gap_step_is_gap_edge_not_asteroid():
     keep = (t < 10.1) | (t > 10.3)  # 4.8 h gap right after the event, with a level step across it
     f, c1 = f + 0.01 * (t > 10.3), c1 + 0.02 * (t > 10.3)
     assert st_category(t[keep], f[keep], b[keep], c1[keep], c2[keep], 10.0, DUR, 12.0, 3.0, 3.0)[0] == "gap_edge"
+
+
+def test_edge_distance_and_wilson():
+    from scripts.completeness_v4 import wilson
+    from scripts.disposition_v4 import edge_distance
+    t = np.concatenate([np.arange(0, 5, 0.01), np.arange(5.2, 10, 0.01)])  # 0.2 d gap after t = 4.99
+    assert abs(edge_distance(t, 4.0) - 0.99) < 1e-9
+    assert abs(edge_distance(t, 6.0) - 0.8) < 1e-9
+    lo, hi = wilson(5, 10)
+    assert lo < 0.5 < hi and abs((0.5 - lo) - (hi - 0.5)) < 1e-12
