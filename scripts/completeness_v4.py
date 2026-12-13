@@ -26,6 +26,7 @@ ST_LOG = os.path.join("data", "st_injection_log.csv")
 QUEUE = os.path.join("data", "tic_queue_v4.csv")
 FIG = os.path.join("paper", "figures", "flti_completeness_v4.pdf")
 TEX = os.path.join("paper", "numbers_flti.tex")
+SECTORS = [85, 86]  # v4.0.0 sample; the logs keep growing after it
 PRE_SAP_FIX_RUN = "2026-12-09T12:05:48+00:00"  # before e789aa7 (2026-12-09 12:39 UTC)
 GAP_FIX_UTC = "2026-12-09T21:42:56+00:00"  # 839dfcd: single-transit GAP_DAYS 0.3 -> 0.15 d
 R_EARTH_PER_R_SUN = 109.1  # same constant as pipeline.single_transit
@@ -48,9 +49,10 @@ def wilson(k, n, z=1.0):
 def load_logs():
     per = pd.read_csv(PER_LOG)
     st = pd.read_csv(ST_LOG)
+    per, st = per[per.sector.isin(SECTORS)].copy(), st[st.sector.isin(SECTORS)].copy()
     for name, df in (("periodic", per), ("single", st)):
-        bad = df[(df.pipeline_version != "v4") | ~df.sector.isin([85, 86])]
-        assert len(df) and bad.empty, f"{name} log: {len(df)} rows, {len(bad)} not v4/S85-86"
+        bad = df[df.pipeline_version != "v4"]
+        assert len(df) and bad.empty, f"{name} log: {len(df)} rows, {len(bad)} not v4"
     rad = pd.read_csv(QUEUE).set_index("tic_id")["rad"]
     per["rad_queue"] = per.tic_id.map(rad)
     per["rp_earth"] = per.rp_rs_inj * per.rad_queue * R_EARTH_PER_R_SUN

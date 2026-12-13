@@ -7,6 +7,7 @@ import os
 import pandas as pd
 
 OUT = os.path.join("paper", "numbers_survey.tex")
+SECTORS = [85, 86]  # v4.0.0 sample; the queue and logs keep growing after it
 GAP_FIX_UTC = "2026-12-09T21:42:56+00:00"  # 839dfcd: single-transit GAP_DAYS 0.3 -> 0.15 d
 
 
@@ -18,6 +19,8 @@ def main():
     q = pd.read_csv(os.path.join("data", "tic_queue_v4.csv"))
     s = pd.read_csv(os.path.join("data", "scan_log_v4.csv"))
     d = pd.read_csv(os.path.join("data", "disposition_v4.csv"))
+    q = q[q.sector.isin(SECTORS)]
+    s, d = s[s.tic_id.isin(q.tic_id)], d[d.tic_id.isin(q.tic_id)]
     assert set(q.tic_id) == set(s.tic_id) and len(q) == q.tic_id.nunique() == len(s)
     per, st = d[d.kind == "periodic"], d[d.kind == "single"]
     assert len(per) == (s.status == "candidate").sum() and len(st) == (s.st_status == "st_candidate").sum()
