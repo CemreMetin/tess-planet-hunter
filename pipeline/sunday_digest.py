@@ -86,24 +86,24 @@ def build_sunday_digest(
     cur, q_total = _queue_progress(cursor_path, queue_path)
 
     lines = [
-        f"☀️ TESS PAZAR ÖZETİ ({now.strftime('%Y-%m-%d')}, Son {days} Gün)",
-        f"• Paket: {ready_total} / {b_target} READY | Yıllık Hedef: {ready_total} / {a_target}",
-        f"• Kuyruk: {cur} / {q_total} yıldız tarandı",
-        f"• Son {days} gün: {len(recent_ready)} READY | {recent_hold} HOLD | {recent_eb} EB_BYPRODUCT | {recent_reject} REJECT",
-        f"• Toplam arşiv: {hold_total} HOLD | {eb_total} EB_BYPRODUCT",
+        f"<b>TESS · Haftalık Özet</b>",
+        f"<i>{now.strftime('%d.%m.%Y')} · son {days} gün</i>",
+        "",
+        f"Paket <b>{ready_total}/{b_target}</b> · Yıl <b>{ready_total}/{a_target}</b> · Kuyruk <code>{cur:,}/{q_total:,}</code>",
+        f"Bu hafta: {len(recent_ready)} hazır · {recent_hold} beklemede · {recent_eb} ikili",
         "",
     ]
 
     if recent_ready:
-        lines.append("🪐 Yeni READY Gezegen Adayları:")
+        lines.append("<b>Yeni adaylar</b>")
         for r in recent_ready[:15]:
             tic = str(r["tic_id"])
+            url = f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}"
             lines.append(
-                f"  - TIC {tic}: P={float(r['period']):.4f}g, Rp~{float(r['rp_rearth']):.2f} R⊕, "
-                f"SNR={float(r['snr']):.1f} — https://exofop.ipac.caltech.edu/tess/target.php?id={tic}"
+                f'• <a href="{url}">TIC {tic}</a> — {float(r["period"]):.2f} g · ~{float(r["rp_rearth"]):.1f} R⊕ · SNR {float(r["snr"]):.1f}'
             )
     else:
-        lines.append("Bu hafta yeni READY gezegen adayı çıkmadı.")
+        lines.append("Yeni hazır aday yok.")
 
     return "\n".join(lines)
 

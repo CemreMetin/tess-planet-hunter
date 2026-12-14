@@ -191,6 +191,6 @@ def test_plot_state_telegram_and_sunday_digest_dry_run():
 
         # Sunday digest dry-run
         digest = build_sunday_digest(qs, an, days=7)
-        assert "PAZAR ÖZETİ" in digest and "TIC 99999999" in digest
+        assert "Haftalık Özet" in digest and "TIC 99999999" in digest
         out = send_sunday_digest(status_p, analysis_p, days=7, dry_run=True)
         assert "TIC 99999999" in out

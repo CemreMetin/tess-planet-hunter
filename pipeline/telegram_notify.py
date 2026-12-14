@@ -19,7 +19,7 @@ TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
 
 
 def format_ready_message(rec, queue_status):
-    """Tek READY gezegen adayi icin temiz Telegram mesaji."""
+    """Tek hazir gezegen adayi icin minimal HTML Telegram mesaji."""
     tic = str(rec["tic_id"])
     p = float(rec.get("period", 0.0))
     p_err = float(rec.get("period_err", 0.0))
@@ -28,8 +28,8 @@ def format_ready_message(rec, queue_status):
     rp_e = float(rec.get("rp_rearth", 0.0))
     rp_j = float(rec.get("rp_rjup", 0.0))
     snr = float(rec.get("snr", 0.0))
-    oe = f"{rec['odd_even_sigma']:.2f}σ" if rec.get("odd_even_sigma") is not None else "n/a"
-    sec = f"{float(rec.get('secondary_sigma', 0.0)):.2f}σ"
+    oe = f"{rec['odd_even_sigma']:.1f}σ" if rec.get("odd_even_sigma") is not None else "—"
+    sec = f"{float(rec.get('secondary_sigma', 0.0)):.1f}σ"
     counts = queue_status.get("counts", {})
     ready_n = int(counts.get("READY", 0))
     b_target = int(queue_status.get("bundle_target", 5))
@@ -39,14 +39,12 @@ def format_ready_message(rec, queue_status):
     mast_url = f"https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html?searchQuery=TIC+{tic}"
 
     return (
-        f"🪐 YENİ READY GEZEGEN ADAYI: TIC {tic}\n"
-        f"• Sektör(ler): S{rec.get('sector', '?')}\n"
-        f"• Periyot: {p:.5f} ± {p_err:.5f} gün | T0: {t0:.4f} BTJD\n"
-        f"• Derinlik: {depth:.0f} ppm | Tahmini Rp: {rp_e:.2f} R⊕ ({rp_j:.2f} R_J)\n"
-        f"• SNR: {snr:.1f} | Odd/Even: {oe} | Secondary: {sec}\n"
-        f"• Paket: {ready_n} / {b_target} READY | Yıllık Hedef: {a_target}\n"
-        f"• ExoFOP: {exofop_url}\n"
-        f"• MAST: {mast_url}"
+        f"<b>TESS · Yeni Aday — TIC {tic}</b>\n"
+        f"Sektör {rec.get('sector', '?')} · <b>{p:.4f} ± {p_err:.4f} g</b> · <code>T0 {t0:.2f}</code>\n\n"
+        f"Derinlik <b>{depth:.0f} ppm</b> · Yarıçap <b>~{rp_e:.2f} R⊕</b> ({rp_j:.2f} Rj)\n"
+        f"SNR <b>{snr:.1f}</b> · O/E {oe} · İkincil {sec}\n\n"
+        f"Paket <b>{ready_n}/{b_target}</b> · Yıl <b>{ready_n}/{a_target}</b>\n"
+        f'<a href="{exofop_url}">ExoFOP</a> · <a href="{mast_url}">MAST</a>'
     )
 
 
@@ -56,17 +54,16 @@ def format_bundle_complete_message(queue_status):
     b_target = int(queue_status.get("bundle_target", 5))
     a_target = int(queue_status.get("annual_target", 20))
     return (
-        f"🚀 PAKET TAMAMLANDI!\n"
-        f"TESS Gezegen Avcısı paket hedefine ulaştı: {ready_n} / {b_target} READY aday hazır!\n"
-        f"Yıllık Hedef: {ready_n} / {a_target} | HOLD: {counts.get('HOLD', 0)} | EB: {counts.get('EB_BYPRODUCT', 0)}\n"
-        f"ExoFOP-TESS / makale gönderimi için auto_vet/DOSSIER.md dosyasını inceleyebilirsin."
+        f"<b>TESS · Paket tamamlandı</b>\n\n"
+        f"<b>{ready_n}/{b_target}</b> aday incelemeye hazır (yıllık hedef {ready_n}/{a_target}).\n"
+        f"Beklemede: {counts.get('HOLD', 0)} · İkili: {counts.get('EB_BYPRODUCT', 0)}"
     )
 
 
 def send_telegram_text(token, chat_id, text, timeout=20):
     r = requests.post(
         TELEGRAM_API.format(token=token, method="sendMessage"),
-        data={"chat_id": chat_id, "text": text, "disable_web_page_preview": "true"},
+        data={"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"},
         timeout=timeout,
     )
     r.raise_for_status()
@@ -77,7 +74,7 @@ def send_telegram_photo(token, chat_id, photo_path, caption, timeout=30):
     with open(photo_path, "rb") as fh:
         r = requests.post(
             TELEGRAM_API.format(token=token, method="sendPhoto"),
-            data={"chat_id": chat_id, "caption": caption[:1024]},
+            data={"chat_id": chat_id, "caption": caption[:1024], "parse_mode": "HTML"},
             files={"photo": fh},
             timeout=timeout,
         )
