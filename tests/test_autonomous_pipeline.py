@@ -272,7 +272,7 @@ def test_retry_gives_up_after_three_attempts():
 def test_workflow_commits_scan_before_auto_vet():
     with open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "nightly_hunt.yml"), encoding="utf-8") as fh:
         wf = fh.read()
-    assert wf.index("git push") < wf.index("tess-planet-hunter-data.git") < wf.index("pipeline.auto_vet") < wf.index("git push origin main")
+    assert wf.index("git push") < wf.index("tess-planet-hunter-data.git") < wf.index("pipeline.auto_vet") < wf.index("git push -q origin main")
     assert "continue-on-error: true" in wf
 
 
@@ -288,3 +288,13 @@ def test_centroid_sigma_holds_and_large_offset_rejects():
     assert verdict(3.6, 0.1) == "HOLD"
     assert verdict(3.6, 2.6) == "REJECT"
     assert verdict(None, None) == "READY"
+
+
+def test_data_repo_steps_are_quiet_and_check_write_access():
+    with open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "nightly_hunt.yml"), encoding="utf-8") as fh:
+        wf = fh.read()
+    assert wf.index("push --dry-run -q origin HEAD:main") < wf.index("ready=true") < wf.index("pipeline.auto_vet")
+    # Public log: commit ozeti plots/TIC_<id>.png adlarini basar
+    save = wf[wf.index("cd auto_vet"):]
+    for cmd in ("git commit -q ", "git pull -q --rebase -X theirs ", "git push -q "):
+        assert cmd in save

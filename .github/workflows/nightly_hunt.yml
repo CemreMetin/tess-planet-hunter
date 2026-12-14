@@ -73,6 +73,8 @@ jobs:
           fi
           rm -rf auto_vet
           git clone --depth 1 "https://x-access-token:${DATA_REPO_TOKEN}@github.com/CemreMetin/tess-planet-hunter-data.git" auto_vet
+          # Yazma yetkisi yoksa burada dur: kaydedilemeyecek bildirim gonderilmez
+          git -C auto_vet push --dry-run -q origin HEAD:main
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Otomatik Aday Dogrulama ve Telegram Bildirimi
@@ -92,4 +94,4 @@ jobs:
           git config user.name "TESS Hunter Bot"
           git config user.email "bot@users.noreply.github.com"
           git add QUEUE_STATUS.json ANALYSIS.json DOSSIER.md plots/ 2>/dev/null || git add -A
-          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: update private auto-vet queue and plots" && git pull --rebase origin main && git push origin main)
+          git diff --quiet && git diff --staged --quiet || (git commit -q -m "chore: update private auto-vet queue and plots" && git pull -q --rebase -X theirs origin main && git push -q origin main)
