@@ -19,7 +19,7 @@ CONE_NEAR_ARCSEC = 21.0  # 1 TESS pikseli
 CONE_FAR_ARCSEC = 150.0  # ~7 piksel: SPOC aperture + PSF kanatlari
 HARMONIC_TOL = 0.01
 HARMONICS = (1 / 5, 1 / 4, 1 / 3, 1 / 2, 1, 2, 3, 4, 5)
-VIZIER_SERVERS = ("vizier.cds.unistra.fr", "vizier.cfa.harvard.edu")
+VIZIER_SERVERS = ("vizier.cds.unistra.fr", "vizier.cfa.harvard.edu", "vizier.idia.ac.za")
 
 EXOFOP = {
     "toi": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=pipe",
@@ -69,7 +69,7 @@ def _vizier(columns=("**",), row_limit=-1):
 
 
 def vizier_query(fn):
-    """CDS'den baslayip Harvard aynasina duser. Doner: (sonuc, status)."""
+    """CDS'den baslayip Harvard, sonra IDIA aynasina duser. Doner: (sonuc, status)."""
     errors = []
     for v in _vizier():
         try:
