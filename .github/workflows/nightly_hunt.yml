@@ -30,6 +30,7 @@ jobs:
       - name: Repoyu Klonla
         uses: actions/checkout@v4
         with:
+          ref: main  # kuyrukta bekleyen kosu tetik commit'ini degil guncel cursor'u alsin
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Python 3.10 Kur
