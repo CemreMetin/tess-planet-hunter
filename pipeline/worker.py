@@ -17,6 +17,10 @@ from pipeline.injection import (
     INJECTION_MIN_REMAINING_SEC,
 )
 from pipeline import single_transit
+from pipeline.state import (
+    half_day_seed, batch_output_path, load_seen_state, save_seen_state,
+    is_seen, pop_retry_items, record_scan_outcome,
+)
 
 try:
     from altaipony.flarelc import FlareLightCurve
@@ -320,28 +324,37 @@ def process_batch(batch_size=None):
         print(f"Kuyruk dosyasi bulunamadi: {queue_file}")
         return
 
+    utc_now = datetime.datetime.now(datetime.timezone.utc)
+    run_seed = half_day_seed(utc_now)
+    seen_path = os.path.join(DATA_DIR, "seen_tics.json")
+    seen_state = load_seen_state(seen_path)
+    retry_items = pop_retry_items(seen_state) if v4 else []
+
     if v4:
         queue = pd.read_csv(queue_file, dtype=str, keep_default_na=False)
-        batch_rows = queue.iloc[start_idx : start_idx + limit].to_dict("records")
-        batch_tics = [r["tic_id"] for r in batch_rows]
-        stars = {r["tic_id"]: {k: _safe_float(r.get(k), np.nan) for k in ("rad", "teff", "logg")} for r in batch_rows}
+        queue_rows = queue.iloc[start_idx : start_idx + limit].to_dict("records")
+        work_items = [(True, r) for r in retry_items] + [(False, r) for r in queue_rows]
+        batch_tics = [r["tic_id"] for _, r in work_items]
+        stars = {r["tic_id"]: {k: _safe_float(r.get(k), np.nan) for k in ("rad", "teff", "logg")} for _, r in work_items}
     else:
         all_tics = [line.strip() for line in open(queue_file) if line.strip()]
         batch_tics = all_tics[start_idx : start_idx + limit]
+        work_items = [(False, {"tic_id": t}) for t in batch_tics]
         stars = {}
 
-    if not batch_tics:
+    if not work_items:
         print("Kuyruk tamamlandi veya bos.")
         return
 
     migrate_csv_columns(scan_log, scan_columns)
     migrate_csv_columns(injection_log, INJECTION_LOG_COLUMNS)
-    run_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    run_utc = utc_now.isoformat(timespec="seconds")
+    print(f"Kosu basliyor | seed={run_seed} | retry={len(retry_items)} | kuyruk={len(work_items) - len(retry_items)}")
 
     if v4:
         # Kuyruk TESS-SPOC uri'sini zaten tasir: gecelik MAST URL sorgusu yok (satir basina; ayni TIC birden cok sektorde olabilir)
         url_map, dv_tics = {}, set()
-        batch_uris = [r.get("data_uri", "") for r in batch_rows]
+        batch_uris = [r.get("data_uri", "") for _, r in work_items]
     else:
         print(f"MAST'tan {len(batch_tics)} hedef icin SPOC FITS adresleri toplu cekiliyor...")
         url_map, dv_tics = fetch_spoc_urls(batch_tics)
@@ -352,13 +365,26 @@ def process_batch(batch_size=None):
     collected_t0, collected_sector, collected_uri, collected_dv = [], [], [], []
     status_counts = {}
     n_done = 0
+    n_queue_done = 0
     n_injected = 0
 
-    for idx, tic_str in enumerate(batch_tics):
+    for idx, (is_retry, item_meta) in enumerate(work_items):
+        tic_str = item_meta["tic_id"]
+        item_sector = item_meta.get("sector", "")
         if time.monotonic() - started > MAX_RUNTIME_SEC:
-            print(f"Zaman butcesi doldu ({MAX_RUNTIME_SEC / 60:.0f} dk): {n_done}/{len(batch_tics)} yildiz islendi.")
+            if is_retry:
+                # Zaman biterse kalan retry hedeflerini geri kuyruga koy (asla kaybolmasin)
+                for rem_retry, rem_meta in work_items[idx:]:
+                    if rem_retry:
+                        record_scan_outcome(seen_state, rem_meta["tic_id"], "download_fail", rem_meta.get("sector", ""), rem_meta)
+            print(f"Zaman butcesi doldu ({MAX_RUNTIME_SEC / 60:.0f} dk): {n_done}/{len(work_items)} yildiz islendi.")
             break
         n_done += 1
+        if not is_retry:
+            n_queue_done += 1
+        if not is_retry and is_seen(seen_state, tic_str, item_sector):
+            status_counts["skipped_seen"] = status_counts.get("skipped_seen", 0) + 1
+            continue
 
         lc = None
         dumps = None
@@ -413,6 +439,7 @@ def process_batch(batch_size=None):
             print(f"[TEK GECIS] TIC {tic_str} | t={st['t_mid']:.3f} | {st['dur_h']} sa | {st['depth_ppm']:.0f} ppm | SES={st['ses']} (ters {st['ses_inv']}) {st['tag']}")
         _append_csv(scan_log, row, scan_columns)
         status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
+        record_scan_outcome(seen_state, tic_str, row["status"], row.get("sector", item_sector), item_meta)
 
         # FLTI: yalnizca injection_log.csv'ye yazar; gercek tarama dosyalarina ve sayaclara dokunmaz
         if lc is not None and is_injection_target(tic_str) and "n_points" in row:
@@ -440,8 +467,7 @@ def process_batch(batch_size=None):
         gc.collect()
 
     if collected_tics:
-        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M")
-        out_npz = os.path.join(PENDING_DIR, f"batch_{stamp}.npz")
+        out_npz = batch_output_path(PENDING_DIR, "batch", utc_now)
         np.savez_compressed(
             out_npz,
             tic_ids=np.array(collected_tics),
@@ -454,12 +480,12 @@ def process_batch(batch_size=None):
             data_uri=np.array(collected_uri),
             has_spoc_dv=np.array(collected_dv, dtype=bool),
             pipeline_version=np.array(PIPELINE_VERSION),
+            run_seed=np.array(run_seed, dtype=np.int64),
         )
         print(f"Kaydedildi: {out_npz} ({len(collected_tics)} aday)")
 
     if st_tics:
-        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M")
-        out_npz = os.path.join(PENDING_DIR, f"st_batch_{stamp}.npz")
+        out_npz = batch_output_path(PENDING_DIR, "st_batch", utc_now)
         np.savez_compressed(
             out_npz,
             tic_ids=np.array(st_tics),
@@ -468,14 +494,17 @@ def process_batch(batch_size=None):
             sector=np.array(st_sector, dtype=np.int16),
             data_uri=np.array(st_uri),
             pipeline_version=np.array(PIPELINE_VERSION),
+            run_seed=np.array(run_seed, dtype=np.int64),
         )
         print(f"Kaydedildi: {out_npz} ({len(st_tics)} tek gecis adayi)")
 
     print("Durum ozeti:", ", ".join(f"{k}={v}" for k, v in sorted(status_counts.items())))
-    print(f"FLTI enjeksiyonu: {n_injected}")
+    print(f"FLTI enjeksiyonu: {n_injected} | Yeniden deneme kuyrugu: {len(seen_state['retry_queue'])}")
 
+    seen_state["last_seed"] = run_seed
+    save_seen_state(seen_state, seen_path)
     with open(cursor_file, "w") as f_cur:
-        f_cur.write(str(start_idx + n_done))
+        f_cur.write(str(start_idx + n_queue_done))
 
 
 if __name__ == "__main__":

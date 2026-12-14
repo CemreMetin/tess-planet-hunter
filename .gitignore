@@ -4,7 +4,11 @@ __pycache__/
 *.pyc
 *.pyo
 *.fits
+*.fits.gz
 *.fit
+*_tpf.*
+.lightkurve-cache/
+.astroquery/
 .DS_Store
 Thumbs.db
 data/tess_tce_training.npz

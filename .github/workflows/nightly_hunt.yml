@@ -2,7 +2,7 @@ name: Nightly TESS Hunter
 
 on:
   schedule:
-    - cron: '0 3 * * *'
+    - cron: '0 3,15 * * *'  # Gunde 2x (06:00 ve 18:00 TR)
   workflow_dispatch:
     inputs:
       max_runtime_min:
@@ -53,9 +53,16 @@ jobs:
         run: |
           python -m pipeline.worker
 
+      - name: Otomatik Aday Dogrulama ve Telegram Bildirimi
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python -m pipeline.auto_vet --notify
+
       - name: Degisiklikleri Commit Et
         run: |
           git config --global user.name "TESS Hunter Bot"
           git config --global user.email "bot@users.noreply.github.com"
-          git add data/cursor_v4.txt data/*.csv pending_candidates/
-          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: nightly batch update [skip ci]" && git pull --rebase origin main && git push)
+          git add data/cursor_v4.txt data/seen_tics.json data/*.csv pending_candidates/ auto_vet/
+          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: nightly batch and auto-vet update [skip ci]" && git pull --rebase origin main && git push)

@@ -1,0 +1,45 @@
+name: Sunday TESS Digest
+
+on:
+  schedule:
+    - cron: '0 9 * * 0'  # Her Pazar 09:00 UTC (12:00 TR)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Gercek Telegram atmadan test et'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Repoyu Klonla
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Python 3.10 Kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Gerekli Minimal Paketleri Yukle
+        run: |
+          pip install requests
+
+      - name: Haftalik Pazar Ozetini Gonder
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python -m pipeline.sunday_digest --dry-run
+          else
+            python -m pipeline.sunday_digest
+          fi
