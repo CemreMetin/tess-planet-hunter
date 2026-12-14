@@ -13,8 +13,11 @@ from pipeline.state import (
     is_seen,
     pop_retry_items,
     record_scan_outcome,
+    load_json,
 )
 from pipeline.auto_vet import (
+    centroid_at_times,
+    _sector_label,
     check_catalog_novelty,
     vet_lightcurve_physics,
     classify_candidate,
@@ -194,3 +197,94 @@ def test_plot_state_telegram_and_sunday_digest_dry_run():
         assert "Haftalık Özet" in digest and "TIC 99999999" in digest
         out = send_sunday_digest(status_p, analysis_p, days=7, dry_run=True)
         assert "TIC 99999999" in out
+
+
+def test_telegram_partial_failure_persists_each_success(monkeypatch, capsys):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "SECRET")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    analysis = {"candidates": {t: {"tic_id": t, "verdict": "READY"} for t in ("1", "2", "3")}}
+    sent = []
+
+    def flaky(token, chat_id, text):
+        if "TIC 2<" in text:
+            raise RuntimeError("https://api.telegram.org/botSECRET/sendMessage 429")
+        sent.append(text)
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "qs.json")
+        qs = {"notified_tics": [], "counts": {"READY": 3}, "bundle_target": 9}
+        res = notify_new_ready(qs, analysis, status_path=path, send_text_fn=flaky)
+        assert res["sent_ready"] == ["1", "3"]
+        assert load_json(path, {})["notified_tics"] == ["1", "3"]
+        assert "SECRET" not in capsys.readouterr().out
+        sent.clear()
+        notify_new_ready(load_json(path, {}), analysis, status_path=path, send_text_fn=flaky)
+        assert sent == []
+
+
+def test_centroid_aligned_by_time_after_cadences_dropped():
+    class Col:
+        def __init__(self, v):
+            self.value = v
+
+    class LC(dict):
+        colnames = ["mom_centr1", "mom_centr2"]
+
+    full_t = np.arange(10.0)
+    lc = LC(mom_centr1=Col(full_t * 2), mom_centr2=Col(full_t * 3))
+    lc.time = Col(full_t)
+    t = full_t[[1, 2, 5, 9]]
+    cx, cy = centroid_at_times(lc, t)
+    assert cx.tolist() == [2.0, 4.0, 10.0, 18.0]
+    assert cy.tolist() == [3.0, 6.0, 15.0, 27.0]
+
+
+def test_same_tic_toi_without_period_is_match():
+    def cross(tic, ra, dec, period):
+        rows = [{"source": "TOI", "id": "9999.01", "same_tic": True, "within_21": True, "harmonic": None},
+                {"source": "CTOI", "id": "77.01", "same_tic": False, "within_21": True, "harmonic": None}]
+        return {"matches": rows, "status": {}}
+
+    res = check_catalog_novelty("42", 10.0, 10.0, 4.3, cross_match_fn=cross,
+                                nasa_fn=lambda *a: ([], "OK"), simbad_fn=lambda *a: ([], "OK"))
+    assert res["state"] == "MATCH" and res["match_kind"] == "planet"
+    assert [m["id"] for m in res["matches"]] == ["9999.01"]
+
+
+def test_sector_label_is_integer():
+    assert _sector_label(82.0) == "82"
+    assert _sector_label("82") == "82"
+    assert _sector_label(float("nan")) == "" and _sector_label("") == ""
+
+
+def test_retry_gives_up_after_three_attempts():
+    st = load_seen_state("yok.json")
+    meta = {"data_uri": "mast:x"}
+    for attempt in (1, 2, 3):
+        record_scan_outcome(st, "5", "download_fail", "82", meta)
+        items = pop_retry_items(st)
+        if attempt < 3:
+            assert items[0]["attempts"] == attempt
+            meta = items[0]
+    assert items == [] and st["seen"]["5:82"] == "gave_up_download_fail"
+
+
+def test_workflow_commits_scan_before_auto_vet():
+    with open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "nightly_hunt.yml"), encoding="utf-8") as fh:
+        wf = fh.read()
+    assert wf.index("git push") < wf.index("actions/cache/restore") < wf.index("pipeline.auto_vet") < wf.index("actions/cache/save")
+    assert "continue-on-error: true" in wf
+
+
+def test_centroid_sigma_holds_and_large_offset_rejects():
+    physics = {"ok": True, "rp_rjup": 0.2, "odd_even_sigma": 0.5, "secondary_sigma": 0.0, "secondary_ratio": 0.0,
+               "snr": 10.0, "n_transits": 6, "shp": 0.2, "v_shape_ratio": 0.8}
+    gaia = {"status": "OK", "target": {}, "neighbors_21": [], "neighbors_150": []}
+
+    def verdict(sigma, offset):
+        return classify_candidate({"state": "NO_MATCH"}, {**physics, "centroid_sigma": sigma, "centroid_offset_arcsec": offset}, gaia)[0]
+
+    assert verdict(3.5, 0.1) == "READY"
+    assert verdict(3.6, 0.1) == "HOLD"
+    assert verdict(3.6, 2.6) == "REJECT"
+    assert verdict(None, None) == "READY"

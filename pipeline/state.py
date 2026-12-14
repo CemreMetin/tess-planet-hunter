@@ -1,7 +1,7 @@
 """Bulut tarama durumu: yarim gunluk tohum (seed), saat damgali batch adi ve seen_tics.json yeniden deneme kuyrugu.
 
-Ag/API hatasi alan TIC'ler (download_fail, error, no_spoc_url) asla kalici red listesine alinmaz;
-retry_queue icinde saklanip sonraki kosuda tekrar denenir.
+Ag/API hatasi alan TIC'ler (download_fail, error, no_spoc_url) hemen red listesine alinmaz;
+retry_queue icinde saklanip toplam 3 kez denenir, sonra gave_up_* olarak isaretlenir.
 """
 import datetime
 import json
@@ -17,6 +17,7 @@ DEFAULT_BUNDLE_TARGET = 5
 DEFAULT_ANNUAL_TARGET = 20
 TRANSIENT_STATUSES = frozenset({"download_fail", "error", "no_spoc_url"})
 MAX_RETRY_PER_RUN = 50
+MAX_RETRY_ATTEMPTS = 3
 
 
 def load_json(path, default):
@@ -117,9 +118,10 @@ def pop_retry_items(state, limit=MAX_RETRY_PER_RUN):
 
 
 def record_scan_outcome(state, tic_id, status, sector="", row_meta=None):
-    """Basarili analizi `seen`'e, ag/API hatasini `retry_queue`'ya yazar (asla kalici reddetmez)."""
+    """Basarili analizi `seen`'e, ag/API hatasini `retry_queue`'ya yazar (en fazla MAX_RETRY_ATTEMPTS deneme)."""
     key = _tic_key(tic_id, sector)
-    if status in TRANSIENT_STATUSES:
+    attempts = int((row_meta or {}).get("attempts", 0)) + 1
+    if status in TRANSIENT_STATUSES and attempts < MAX_RETRY_ATTEMPTS:
         existing_keys = {_tic_key(x.get("tic_id", ""), x.get("sector", "")) for x in state["retry_queue"]}
         if key not in existing_keys:
             entry = {"tic_id": str(tic_id), "sector": str(sector or "")}
@@ -127,10 +129,10 @@ def record_scan_outcome(state, tic_id, status, sector="", row_meta=None):
                 for k in ("data_uri", "rad", "teff", "logg", "tmag", "exptime"):
                     if k in row_meta and row_meta[k] not in (None, ""):
                         entry[k] = str(row_meta[k])
-            entry["attempts"] = int((row_meta or {}).get("attempts", 0)) + 1
+            entry["attempts"] = attempts
             state["retry_queue"].append(entry)
     else:
-        state["seen"][key] = status
+        state["seen"][key] = f"gave_up_{status}" if status in TRANSIENT_STATUSES else status
         state["retry_queue"] = [
             x for x in state["retry_queue"]
             if _tic_key(x.get("tic_id", ""), x.get("sector", "")) != key

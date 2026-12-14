@@ -374,9 +374,8 @@ def process_batch(batch_size=None):
         if time.monotonic() - started > MAX_RUNTIME_SEC:
             if is_retry:
                 # Zaman biterse kalan retry hedeflerini geri kuyruga koy (asla kaybolmasin)
-                for rem_retry, rem_meta in work_items[idx:]:
-                    if rem_retry:
-                        record_scan_outcome(seen_state, rem_meta["tic_id"], "download_fail", rem_meta.get("sector", ""), rem_meta)
+                # Denenmeyenler oldugu gibi doner: deneme sayaci artmaz
+                seen_state["retry_queue"].extend(m for r, m in work_items[idx:] if r)
             print(f"Zaman butcesi doldu ({MAX_RUNTIME_SEC / 60:.0f} dk): {n_done}/{len(work_items)} yildiz islendi.")
             break
         n_done += 1

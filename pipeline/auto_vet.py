@@ -175,6 +175,13 @@ def check_catalog_novelty(tic, ra, dec, period, cross_match_fn=None, nasa_fn=Non
         if match_kind == "none":
             match_kind = "variable"
 
+    # Ayni TIC'teki TOI/CTOI, periyodu bos ya da farkli olsa da bilinen kayittir
+    for x in cat.get("matches", []):
+        if x.get("source") in ("TOI", "CTOI") and x.get("same_tic") and x["id"] not in summary.get("known_toi", []):
+            matches.append({"source": "ExoFOP", "id": x["id"], "kind": "planet"})
+            if match_kind == "none":
+                match_kind = "planet"
+
     for m in simbad_rows or []:
         matches.append(m)
         if m["kind"] == "eb":
@@ -375,6 +382,10 @@ def classify_candidate(catalog, physics, gaia):
         hold_reasons.append(f"Yalniz {physics['n_transits']} gecis (READY icin >= {MIN_TRANSITS_READY})")
     if physics["v_shape_ratio"] < V_SHAPE_WING_MIN:
         hold_reasons.append(f"V-sekilli / grazing (kanat/merkez={physics['v_shape_ratio']:.2f})")
+
+    # Kayma sig gecislerde seyrelir; yalniz anlamlilik yuksekse elemek yerine insan incelemesi
+    if csig is not None and csig > CENTROID_SIGMA_MAX:
+        hold_reasons.append(f"Centroid kaymasi anlamli ({csig:.1f} sigma, {coff:.2f}\")")
 
     target = gaia.get("target") or {}
     ruwe = target.get("RUWE")
@@ -581,6 +592,25 @@ def _load_unvetted_candidates(scan_log_path, analysis_path, max_candidates=20):
     return rows[-max_candidates:] if max_candidates else rows
 
 
+def centroid_at_times(lc, t):
+    """Duzlestirmede kalan t noktalarina karsilik gelen MOM_CENTR1/2 (yoksa None, None)."""
+    if "mom_centr1" not in lc.colnames or "mom_centr2" not in lc.colnames:
+        return None, None
+    _, idx, pos = np.intersect1d(np.asarray(lc.time.value, dtype=np.float64), t, return_indices=True)
+    cx, cy = np.full(len(t), np.nan), np.full(len(t), np.nan)
+    cx[pos] = np.asarray(lc["mom_centr1"].value, dtype=np.float64)[idx]
+    cy[pos] = np.asarray(lc["mom_centr2"].value, dtype=np.float64)[idx]
+    return cx, cy
+
+
+def _sector_label(value):
+    """CSV float okur (82.0); etiket tam sayi olur."""
+    try:
+        return str(int(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return ""
+
+
 def vet_single_row(row, plots_dir=PLOTS_DIR):
     """scan_log satirini indirir, katalog+fizik+Gaia kontrolunden gecirir ve kayit dondurur."""
     from lightkurve.utils import TessQualityFlags
@@ -592,7 +622,7 @@ def vet_single_row(row, plots_dir=PLOTS_DIR):
     t0 = float(row["t0"])
     dur_d = float(row["duration_h"]) / 24.0
     data_uri = str(row.get("data_uri", ""))
-    sector = str(row.get("sector", ""))
+    sector = _sector_label(row.get("sector", ""))
 
     raw = read_lightcurve_from_uri(data_uri, timeout=30, quality_bitmask="none")
     q = np.asarray(raw.quality.value, dtype=int)
@@ -606,10 +636,7 @@ def vet_single_row(row, plots_dir=PLOTS_DIR):
     tmask = lc.create_transit_mask(period=period, transit_time=t0, duration=TRANSIT_MASK_WIDTH * dur_d)
     t, f = _flatten(lc, max(PASS1_WINDOW_DAYS, PASS2_WINDOW_FACTOR * dur_d), mask=tmask)
 
-    cx = cy = None
-    if "mom_centr1" in lc.colnames and "mom_centr2" in lc.colnames and len(lc) == len(t):
-        cx = np.asarray(lc["mom_centr1"].value, dtype=np.float64)
-        cy = np.asarray(lc["mom_centr2"].value, dtype=np.float64)
+    cx, cy = centroid_at_times(lc, t)
 
     physics = vet_lightcurve_physics(t, f, period, t0, dur_d, r_star, centroid_x=cx, centroid_y=cy)
     catalog = check_catalog_novelty(tic, ra, dec, period)
@@ -633,6 +660,8 @@ def vet_single_row(row, plots_dir=PLOTS_DIR):
         "odd_even_sigma": physics.get("odd_even_sigma"),
         "secondary_sigma": physics.get("secondary_sigma", 0.0),
         "v_shape_ratio": physics.get("v_shape_ratio", 1.0),
+        "centroid_offset_arcsec": physics.get("centroid_offset_arcsec"),
+        "centroid_sigma": physics.get("centroid_sigma"),
         "catalog_state": catalog["state"],
         "verdict": verdict,
         "reasons": reasons,

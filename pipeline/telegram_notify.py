@@ -109,6 +109,16 @@ def notify_new_ready(
         if rec.get("verdict") == "READY" and str(rec.get("tic_id")) not in notified
     ]
 
+    def _try_send(fn, *a):
+        try:
+            fn(token, chat_id, *a)
+            return True
+        except Exception as e:
+            # str(e) bot token'li URL icerir; yalnizca tur ve HTTP kodu yazilir
+            code = getattr(getattr(e, "response", None), "status_code", "")
+            print(f"[telegram] gonderim basarisiz ({type(e).__name__} {code}); sonraki kosuda tekrar denenecek.")
+            return False
+
     sent_ready = []
     for rec in ready_new:
         msg = format_ready_message(rec, qs)
@@ -121,12 +131,12 @@ def notify_new_ready(
             print(msg)
             sent_ready.append(str(rec["tic_id"]))
         else:
-            if has_plot:
-                send_photo_fn(token, chat_id, plot_path, msg)
-            else:
-                send_text_fn(token, chat_id, msg)
-            notified.add(str(rec["tic_id"]))
-            sent_ready.append(str(rec["tic_id"]))
+            ok = _try_send(send_photo_fn, plot_path, msg) if has_plot else _try_send(send_text_fn, msg)
+            if ok:
+                notified.add(str(rec["tic_id"]))
+                sent_ready.append(str(rec["tic_id"]))
+                qs["notified_tics"] = sorted(notified)
+                save_json(status_path, qs)
 
     bundle_sent = False
     ready_count = int(qs.get("counts", {}).get("READY", 0))
@@ -137,14 +147,10 @@ def notify_new_ready(
             print("----- [DRY-RUN TELEGRAM BUNDLE] -----")
             print(bmsg)
             bundle_sent = True
-        else:
-            send_text_fn(token, chat_id, bmsg)
+        elif _try_send(send_text_fn, bmsg):
             qs["bundle_alerted"] = True
             bundle_sent = True
-
-    if not dry_run and (sent_ready or bundle_sent):
-        qs["notified_tics"] = sorted(notified)
-        save_json(status_path, qs)
+            save_json(status_path, qs)
 
     if dry_run and not sent_ready and not bundle_sent:
         print("[dry-run] Yeni bildirilecek READY aday veya paket alarmi yok.")

@@ -53,24 +53,34 @@ jobs:
         run: |
           python -m pipeline.worker
 
-      - name: Auto-Vet Durumunu Yukle (Gizli Cache)
-        uses: actions/cache@v4
-        with:
-          path: auto_vet
-          key: auto-vet-state-${{ github.run_id }}
-          restore-keys: |
-            auto-vet-state-
-
-      - name: Otomatik Aday Dogrulama ve Telegram Bildirimi
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          python -m pipeline.auto_vet --notify --private-logs
-
       - name: Degisiklikleri Commit Et
         run: |
           git config --global user.name "TESS Hunter Bot"
           git config --global user.email "bot@users.noreply.github.com"
           git add data/cursor_v4.txt data/seen_tics.json data/*.csv pending_candidates/
           git diff --quiet && git diff --staged --quiet || (git commit -m "chore: nightly batch update [skip ci]" && git pull --rebase origin main && git push)
+
+      # Tarama sonucu push edildikten sonra: buradaki hata gece isini kaybettiremez
+      - name: Auto-Vet Durumunu Yukle (Gizli Cache)
+        uses: actions/cache/restore@v4
+        with:
+          path: auto_vet
+          key: auto-vet-state-
+          restore-keys: |
+            auto-vet-state-
+
+      - name: Otomatik Aday Dogrulama ve Telegram Bildirimi
+        id: vet
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python -m pipeline.auto_vet --notify --private-logs
+
+      - name: Auto-Vet Durumunu Kaydet (Gizli Cache)
+        if: always() && steps.vet.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: auto_vet
+          key: auto-vet-state-${{ github.run_id }}-${{ github.run_attempt }}
