@@ -652,6 +652,7 @@ def main(argv=None):
     ap.add_argument("--max-candidates", type=int, default=20)
     ap.add_argument("--dry-run", action="store_true", help="Durum dosyalarina yazmadan ve Telegram atmadan raporla")
     ap.add_argument("--notify", action="store_true", help="Yeni READY adaylar icin Telegram bildirimi gonder")
+    ap.add_argument("--private-logs", action="store_true", help="Acik CI loglarinda READY/HOLD TIC kimliklerini gizle")
     args = ap.parse_args(argv)
 
     rows = _load_unvetted_candidates(args.scan_log, ANALYSIS_PATH, args.max_candidates)
@@ -666,7 +667,10 @@ def main(argv=None):
         try:
             rec = vet_single_row(r)
             records.append(rec)
-            print(f"  [{rec['verdict']}] TIC {rec['tic_id']} | P={rec['period']:.4f}g | SNR={rec['snr']} | {'; '.join(rec['reasons'])}")
+            if args.private_logs and rec["verdict"] in ("READY", "HOLD"):
+                print(f"  [{rec['verdict']}] 1 aday siniflandirildi (detaylar yalnizca ozel Telegram / gizli cache icinde)")
+            else:
+                print(f"  [{rec['verdict']}] TIC {rec['tic_id']} | P={rec['period']:.4f}g | SNR={rec['snr']} | {'; '.join(rec['reasons'])}")
         except Exception as e:
             print(f"  [FAILED] TIC {r['tic_id']} atlandi (sonraki kosuda tekrar denenecek): {type(e).__name__}: {e}")
 

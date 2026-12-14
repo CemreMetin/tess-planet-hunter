@@ -33,6 +33,14 @@ jobs:
         run: |
           pip install requests
 
+      - name: Auto-Vet Durumunu Yukle (Gizli Cache)
+        uses: actions/cache/restore@v4
+        with:
+          path: auto_vet
+          key: auto-vet-state-
+          restore-keys: |
+            auto-vet-state-
+
       - name: Haftalik Pazar Ozetini Gonder
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

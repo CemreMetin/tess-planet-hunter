@@ -20,3 +20,4 @@ pending_candidates/scored_*.npz
 journal/
 data/catalog_cache/
 docs/dossiers/
+auto_vet/
