@@ -18,45 +18,48 @@ from pipeline.state import (
 TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
 
 
-def format_ready_message(rec, queue_status):
-    """Tek hazir gezegen adayi icin minimal HTML Telegram mesaji."""
-    tic = str(rec["tic_id"])
-    p = float(rec.get("period", 0.0))
-    p_err = float(rec.get("period_err", 0.0))
-    t0 = float(rec.get("t0", 0.0))
-    depth = float(rec.get("depth_ppm", 0.0))
-    rp_e = float(rec.get("rp_rearth", 0.0))
-    rp_j = float(rec.get("rp_rjup", 0.0))
-    snr = float(rec.get("snr", 0.0))
-    oe = f"{rec['odd_even_sigma']:.1f}σ" if rec.get("odd_even_sigma") is not None else "—"
-    sec = f"{float(rec.get('secondary_sigma', 0.0)):.1f}σ"
-    counts = queue_status.get("counts", {})
-    ready_n = int(counts.get("READY", 0))
-    b_target = int(queue_status.get("bundle_target", 5))
-    a_target = int(queue_status.get("annual_target", 20))
+def tr_num(value, digits=0):
+    """Turkce sayi: 9.174 ve 4,30."""
+    return f"{float(value):,.{digits}f}".translate(str.maketrans(",.", ".,"))
 
+
+def progress_lines(label, queue_status):
+    """Paket (10 blokluk cubuk) ve yillik hedef satirlari."""
+    ready = int(queue_status.get("counts", {}).get("READY", 0))
+    bundle = int(queue_status.get("bundle_target", 5))
+    filled = min(ready * 10 // max(bundle, 1), 10)
+    return [
+        f"📦 {label}: {ready} / {bundle}  [{'█' * filled}{'░' * (10 - filled)}]",
+        f"🎯 Yıllık hedef: {ready} / {int(queue_status.get('annual_target', 20))}",
+    ]
+
+
+def format_ready_message(rec, queue_status):
+    """Tek hazir gezegen adayi icin Telegram mesaji (HTML yalnizca linkler icin)."""
+    tic = str(rec["tic_id"])
     exofop_url = f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}"
     mast_url = f"https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html?searchQuery=TIC+{tic}"
-
-    return (
-        f"<b>TESS · Yeni Aday — TIC {tic}</b>\n"
-        f"Sektör {rec.get('sector', '?')} · <b>{p:.4f} ± {p_err:.4f} g</b> · <code>T0 {t0:.2f}</code>\n\n"
-        f"Derinlik <b>{depth:.0f} ppm</b> · Yarıçap <b>~{rp_e:.2f} R⊕</b> ({rp_j:.2f} Rj)\n"
-        f"SNR <b>{snr:.1f}</b> · O/E {oe} · İkincil {sec}\n\n"
-        f"Paket <b>{ready_n}/{b_target}</b> · Yıl <b>{ready_n}/{a_target}</b>\n"
-        f'<a href="{exofop_url}">ExoFOP</a> · <a href="{mast_url}">MAST</a>'
-    )
+    odd_even = "Tek/çift uyumlu" if rec.get("odd_even_sigma") is not None else "Tek/çift ölçülemedi"
+    return "\n".join([
+        "🪐 Yeni gezegen adayı!",
+        f"TIC {tic} · Sektör {rec.get('sector') or '?'}",
+        "",
+        f"• Dönem: {tr_num(rec.get('period', 0.0), 2)} gün · Boyut: ~{tr_num(rec.get('rp_rearth', 0.0), 1)} Dünya yarıçapı",
+        f"• Derinlik: {tr_num(rec.get('depth_ppm', 0.0))} ppm · Sinyal: {tr_num(rec.get('snr', 0.0), 1)}σ",
+        f"• Kontroller: {odd_even}, ikincil yok",
+        "",
+        *progress_lines("Gezegen Paketi", queue_status),
+        "",
+        f'<a href="{exofop_url}">ExoFOP</a> · <a href="{mast_url}">MAST</a>',
+    ])
 
 
 def format_bundle_complete_message(queue_status):
-    counts = queue_status.get("counts", {})
-    ready_n = int(counts.get("READY", 0))
-    b_target = int(queue_status.get("bundle_target", 5))
-    a_target = int(queue_status.get("annual_target", 20))
+    ready = int(queue_status.get("counts", {}).get("READY", 0))
+    bundle = int(queue_status.get("bundle_target", 5))
     return (
-        f"<b>TESS · Paket tamamlandı</b>\n\n"
-        f"<b>{ready_n}/{b_target}</b> aday incelemeye hazır (yıllık hedef {ready_n}/{a_target}).\n"
-        f"Beklemede: {counts.get('HOLD', 0)} · İkili: {counts.get('EB_BYPRODUCT', 0)}"
+        f"🚀 TESS · Gezegen Paketi Doldu! ({ready} / {bundle})\n\n"
+        f"{ready} güçlü gezegen adayı hazır. Müsait olduğunda inceleyip paylaşabiliriz."
     )
 
 

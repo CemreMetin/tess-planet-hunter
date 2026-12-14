@@ -13,10 +13,12 @@ import os
 from pipeline.state import (
     QUEUE_STATUS_PATH, ANALYSIS_PATH, load_json, default_queue_status,
 )
-from pipeline.telegram_notify import send_telegram_text
+from pipeline.telegram_notify import send_telegram_text, progress_lines, tr_num
 
 CURSOR_V4_PATH = os.path.join("data", "cursor_v4.txt")
 QUEUE_V4_PATH = os.path.join("data", "tic_queue_v4.csv")
+TR_MONTHS = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+             "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
 
 
 def _parse_utc(ts):
@@ -61,49 +63,33 @@ def build_sunday_digest(
         now = now.replace(tzinfo=datetime.timezone.utc)
     cutoff = now - datetime.timedelta(days=days)
 
-    recent_ready, recent_hold, recent_eb, recent_reject = [], 0, 0, 0
+    recent_ready = []
     for rec in an.get("candidates", {}).values():
         dt = _parse_utc(rec.get("vetted_utc"))
-        if dt is None or dt < cutoff:
-            continue
-        v = rec.get("verdict")
-        if v == "READY":
+        if dt is not None and dt >= cutoff and rec.get("verdict") == "READY":
             recent_ready.append(rec)
-        elif v == "HOLD":
-            recent_hold += 1
-        elif v == "EB_BYPRODUCT":
-            recent_eb += 1
-        elif v == "REJECT":
-            recent_reject += 1
 
     recent_ready.sort(key=lambda r: -float(r.get("snr", 0.0)))
-    counts = qs.get("counts", {})
-    ready_total = int(counts.get("READY", 0))
-    hold_total = int(counts.get("HOLD", 0))
-    eb_total = int(counts.get("EB_BYPRODUCT", 0))
-    b_target = int(qs.get("bundle_target", 5))
-    a_target = int(qs.get("annual_target", 20))
+    hold_total = int(qs.get("counts", {}).get("HOLD", 0))
     cur, q_total = _queue_progress(cursor_path, queue_path)
 
-    lines = [
-        f"<b>TESS · Haftalık Özet</b>",
-        f"<i>{now.strftime('%d.%m.%Y')} · son {days} gün</i>",
-        "",
-        f"Paket <b>{ready_total}/{b_target}</b> · Yıl <b>{ready_total}/{a_target}</b> · Kuyruk <code>{cur:,}/{q_total:,}</code>",
-        f"Bu hafta: {len(recent_ready)} hazır · {recent_hold} beklemede · {recent_eb} ikili",
-        "",
-    ]
-
+    lines = [f"🪐 TESS · Haftalık Özet ({now.day} {TR_MONTHS[now.month - 1]})", ""]
     if recent_ready:
-        lines.append("<b>Yeni adaylar</b>")
+        lines.append("Yeni gezegen adayları:")
         for r in recent_ready[:15]:
             tic = str(r["tic_id"])
             url = f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}"
             lines.append(
-                f'• <a href="{url}">TIC {tic}</a> — {float(r["period"]):.2f} g · ~{float(r["rp_rearth"]):.1f} R⊕ · SNR {float(r["snr"]):.1f}'
+                f'• <a href="{url}">TIC {tic}</a> · {tr_num(r["period"], 2)} gün · ~{tr_num(r["rp_rearth"], 1)} Dünya yarıçapı'
             )
+        if len(recent_ready) > 15:
+            lines.append(f"• +{len(recent_ready) - 15} aday daha")
     else:
-        lines.append("Yeni hazır aday yok.")
+        lines.append("Bu hafta yeni gezegen adayı çıkmadı.")
+    lines += [f"Taranan: {tr_num(cur)} / {tr_num(q_total)} yıldız", ""]
+    if hold_total > 0:
+        lines.append(f"⏳ İnceleme bekleyen: {hold_total}")
+    lines += [*progress_lines("Paket", qs), "", "Sistem kendi kendine taramaya devam ediyor."]
 
     return "\n".join(lines)
 

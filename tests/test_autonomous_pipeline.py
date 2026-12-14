@@ -24,7 +24,7 @@ from pipeline.auto_vet import (
     save_candidate_plot,
     update_state_files,
 )
-from pipeline.telegram_notify import notify_new_ready, format_ready_message
+from pipeline.telegram_notify import notify_new_ready, format_ready_message, format_bundle_complete_message
 from pipeline.sunday_digest import build_sunday_digest, send_sunday_digest
 
 
@@ -206,7 +206,7 @@ def test_telegram_partial_failure_persists_each_success(monkeypatch, capsys):
     sent = []
 
     def flaky(token, chat_id, text):
-        if "TIC 2<" in text:
+        if "TIC 2 ·" in text:
             raise RuntimeError("https://api.telegram.org/botSECRET/sendMessage 429")
         sent.append(text)
 
@@ -298,3 +298,26 @@ def test_data_repo_steps_are_quiet_and_check_write_access():
     save = wf[wf.index("cd auto_vet"):]
     for cmd in ("git commit -q ", "git pull -q --rebase -X theirs ", "git push -q "):
         assert cmd in save
+
+
+def test_telegram_templates_are_turkish_and_hide_zero_rows():
+    qs = {"counts": {"READY": 1, "HOLD": 0, "EB_BYPRODUCT": 3}, "bundle_target": 5, "annual_target": 20}
+    rec = {"tic_id": "7", "sector": "82", "period": 4.3028, "rp_rearth": 2.18, "depth_ppm": 1761.9,
+           "snr": 10.39, "odd_even_sigma": None}
+    msg = format_ready_message(rec, qs)
+    assert "Dönem: 4,30 gün · Boyut: ~2,2 Dünya yarıçapı" in msg
+    assert "Derinlik: 1.762 ppm · Sinyal: 10,4σ" in msg
+    assert "Tek/çift ölçülemedi" in msg
+    assert "📦 Gezegen Paketi: 1 / 5  [██░░░░░░░░]" in msg
+
+    now = datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc)
+    digest = build_sunday_digest(qs, {"candidates": {}}, now_utc=now)
+    assert "Haftalık Özet (14 Aralık)" in digest and "İnceleme bekleyen" not in digest
+    qs["counts"]["HOLD"] = 2
+    held = build_sunday_digest(qs, {"candidates": {}}, now_utc=now)
+    assert "⏳ İnceleme bekleyen: 2" in held
+    for text in (msg, digest, held, format_bundle_complete_message(qs)):
+        assert not any(word in text for word in ("READY", "HOLD", "EB_", "SNR", "BYPRODUCT"))
+
+    qs["counts"]["READY"] = 7
+    assert "[██████████]" in build_sunday_digest(qs, {"candidates": {}}, now_utc=now)
