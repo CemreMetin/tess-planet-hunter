@@ -33,13 +33,16 @@ jobs:
         run: |
           pip install requests
 
-      - name: Auto-Vet Durumunu Yukle (Gizli Cache)
-        uses: actions/cache/restore@v4
-        with:
-          path: auto_vet
-          key: auto-vet-state-
-          restore-keys: |
-            auto-vet-state-
+      - name: Ozel Veri Reposunu Cek (auto_vet)
+        env:
+          DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          if [ -n "$DATA_REPO_TOKEN" ]; then
+            rm -rf auto_vet
+            git clone --depth 1 "https://x-access-token:${DATA_REPO_TOKEN}@github.com/CemreMetin/tess-planet-hunter-data.git" auto_vet
+          else
+            echo "DATA_REPO_TOKEN tanimli degil; bos durum ile devam ediliyor."
+          fi
 
       - name: Haftalik Pazar Ozetini Gonder
         env:

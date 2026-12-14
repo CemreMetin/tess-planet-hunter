@@ -61,16 +61,23 @@ jobs:
           git diff --quiet && git diff --staged --quiet || (git commit -m "chore: nightly batch update [skip ci]" && git pull --rebase origin main && git push)
 
       # Tarama sonucu push edildikten sonra: buradaki hata gece isini kaybettiremez
-      - name: Auto-Vet Durumunu Yukle (Gizli Cache)
-        uses: actions/cache/restore@v4
-        with:
-          path: auto_vet
-          key: auto-vet-state-
-          restore-keys: |
-            auto-vet-state-
+      - name: Ozel Veri Reposunu Cek (auto_vet)
+        id: data_repo
+        env:
+          DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          if [ -z "$DATA_REPO_TOKEN" ]; then
+            echo "DATA_REPO_TOKEN tanimli degil; ozel veri reposu atlandi."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          rm -rf auto_vet
+          git clone --depth 1 "https://x-access-token:${DATA_REPO_TOKEN}@github.com/CemreMetin/tess-planet-hunter-data.git" auto_vet
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Otomatik Aday Dogrulama ve Telegram Bildirimi
         id: vet
+        if: steps.data_repo.outputs.ready == 'true'
         continue-on-error: true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -78,9 +85,11 @@ jobs:
         run: |
           python -m pipeline.auto_vet --notify --private-logs
 
-      - name: Auto-Vet Durumunu Kaydet (Gizli Cache)
-        if: always() && steps.vet.outcome != 'skipped'
-        uses: actions/cache/save@v4
-        with:
-          path: auto_vet
-          key: auto-vet-state-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Ozel Veri Reposuna Kaydet (auto_vet)
+        if: always() && steps.data_repo.outputs.ready == 'true'
+        run: |
+          cd auto_vet
+          git config user.name "TESS Hunter Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add QUEUE_STATUS.json ANALYSIS.json DOSSIER.md plots/ 2>/dev/null || git add -A
+          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: update private auto-vet queue and plots" && git pull --rebase origin main && git push origin main)

@@ -272,7 +272,7 @@ def test_retry_gives_up_after_three_attempts():
 def test_workflow_commits_scan_before_auto_vet():
     with open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "nightly_hunt.yml"), encoding="utf-8") as fh:
         wf = fh.read()
-    assert wf.index("git push") < wf.index("actions/cache/restore") < wf.index("pipeline.auto_vet") < wf.index("actions/cache/save")
+    assert wf.index("git push") < wf.index("tess-planet-hunter-data.git") < wf.index("pipeline.auto_vet") < wf.index("git push origin main")
     assert "continue-on-error: true" in wf
 
 
