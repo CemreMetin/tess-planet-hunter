@@ -135,11 +135,12 @@ def match_table(df, source, tic, ra, dec, period, tic_col, ra_col, dec_col, per_
     return out
 
 
-def _cone_rows(cat, ra, dec, radius_arcsec, columns):
+def _cone_rows(cat, ra, dec, radius_arcsec):
     c = SkyCoord(ra * u.deg, dec * u.deg)
 
     def q(v):
-        v.columns = list(columns) + ["+_r"]
+        # Sutun adiyla istenirse CfA aynasi bazi satirlari (VSX Period, Gaia) sessizce dusuruyor; hepsi istenir
+        v.columns = ["**", "+_r"]
         res = v.query_region(c, radius=radius_arcsec * u.arcsec, catalog=cat)
         return [row for t in res.values() for row in t.to_pandas().to_dict("records")]
     return vizier_query(q)
@@ -159,7 +160,7 @@ def cross_match(tic, ra, dec, period, has_spoc_dv=None):
     ebs, status["tess_ebs"] = load_tess_ebs()
     matches += match_table(ebs, "TESS-EB", tic, ra, dec, period, "TIC", "RAJ2000", "DEJ2000", "Per", None, ("Morph",))
 
-    rows, status["vsx"] = _cone_rows("B/vsx/vsx", ra, dec, CONE_FAR_ARCSEC, ["Name", "Type", "Period", "RAJ2000", "DEJ2000"])
+    rows, status["vsx"] = _cone_rows("B/vsx/vsx", ra, dec, CONE_FAR_ARCSEC)
     for r in rows or []:
         p = float(r["Period"]) if r.get("Period") is not None and np.isfinite(r["Period"]) else np.nan
         sep = float(r["_r"])  # VizieR _r, sorgu yaricapi biriminde (arcsec)
@@ -167,7 +168,7 @@ def cross_match(tic, ra, dec, period, has_spoc_dv=None):
                         "within_21": sep <= CONE_NEAR_ARCSEC, "period": p if np.isfinite(p) else None,
                         "harmonic": harmonic_ratio(period, p), "Type": str(r["Type"])})
 
-    rows, status["gaia_nss"] = _cone_rows("I/357", ra, dec, CONE_NEAR_ARCSEC, ["Source", "Per", "NSSmodel"])
+    rows, status["gaia_nss"] = _cone_rows("I/357", ra, dec, CONE_NEAR_ARCSEC)
     for r in rows or []:
         p = r.get("Per")
         p = float(p) if p is not None and np.isfinite(p) else np.nan

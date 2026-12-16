@@ -74,8 +74,8 @@ The v1 CNN reached a test ROC-AUC of `0.785` and `81.5%` precision on bright NAS
 ### A v1 mystery, closed: `TIC 150101472`
 Hunt #1's "unresolved" non-TOI candidate turned out not to be a planet. The Phase B vetter measured a 30.77" difference-image centroid shift (5.85σ) and a significant secondary eclipse (`sig_sec = 17.08`). The dips come from `TIC 150101476`, a known TESS eclipsing binary 31.27" away. Killing your own best candidate is less fun than finding a planet, but it is most of the job.
 
-### An uncatalogued candidate: `TIC 65575657`
-Found by v4 (2,800 of 6,667 M/K dwarfs scanned so far), then audited by hand. It is a **candidate**, not a validated planet.
+### A blind-recovered candidate: `TIC 65575657`
+Found by v4 (2,800 of 6,667 M/K dwarfs scanned so far), then audited by hand. It is a **candidate**, not a validated planet, and not a new discovery: the independent search [eumemic/exoplanets](https://github.com/eumemic/exoplanets) had already listed the signal on 2026-10-09 (also credited there: F. Molina, [Zenodo 23644746](https://doi.org/10.5281/zenodo.23644746), 2026-10-25). We found those listings on 2026-12-15, after our own blind detection.
 
 | Parameter | Value |
 |---|---|
@@ -86,11 +86,11 @@ Found by v4 (2,800 of 6,667 M/K dwarfs scanned so far), then audited by hand. It
 | Radius | `3.67 ± 0.40 R⊕` (a sub-Neptune) |
 | Transits used | 6 (S18 + S86). 7 fall in usable data; one S18 event is excluded because it sits next to a data gap with a centroid excursion ~25× larger than the others |
 | Independent check | all 6 transits also visible in the independent QLP light curves |
-| TRICERATOPS | `FPP = 0.028 ± 0.003`, `NFPP = 0.0088` → "likely planet". **Not validated:** the bar is FPP < 0.015 and NFPP < 0.001 |
+| TRICERATOPS | `FPP = 0.028 ± 0.003`, `NFPP = 0.0088` → **unclassified** under Giacalone et al. (2021): both "validated" (FPP < 0.015) and "likely planet" (FPP < 0.5) also need NFPP < 0.001 |
 | Known caveat | Gaia `RUWE = 1.25`: an unresolved companion closer than ~2" is not excluded; needs high-resolution imaging |
 | Catalogs | 0 TOI / CTOI within 3' as of 2026-12-09 |
 
-ExoFOP status: CTOI submission pending account approval. Full audit (per-transit depths, centroid tests, neighbor astrometry, open items): [docs/results/TIC_65575657_audit.md](docs/results/TIC_65575657_audit.md).
+ExoFOP status: vetting summary posted as an Observing Note (tag `20261210_karademir_vetting_1`); not a TOI or CTOI. Full audit (per-transit depths, centroid tests, neighbor astrometry, open items): [docs/results/TIC_65575657_audit.md](docs/results/TIC_65575657_audit.md).
 
 ### Cosmic curiosity: `TIC 21099038`
 The single-transit search found a clean, symmetric `−11,000 ppm` dip in S85 with no centroid shift. The TESSCut 11×11 difference image showed why: a bright point source appeared in empty sky inside the SPOC background annulus, the background got over-subtracted, and the star appeared to dim. Most likely a Solar System asteroid passing through. I went looking for planets and caught a rock photobombing the background.

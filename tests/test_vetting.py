@@ -228,6 +228,28 @@ def test_centroid_clearance_and_vsx_planet():
     assert s["known_toi"] == ["VSX:WASP-46 (EP)"] and s["variable_match"] == ["V1 (DSCT)"], s
 
 
+
+def test_vsx_rows_with_period_survive_cfa_mirror(monkeypatch):
+    """CfA aynasi, sutunlar adla istendiginde periyodu olan satirlari atiyor: TIC 236757688 yanindaki EA boyle kacti."""
+    from astropy.table import Table
+    from vetting import catalogs
+
+    class CfaMirror:
+        columns = None
+
+        def query_region(self, c, radius, catalog):
+            if catalog != "B/vsx/vsx" or "Period" in self.columns:
+                return {}
+            return {catalog: Table({"Name": ["TYC 4433-413-1"], "Type": ["EA"], "Period": [4.437542], "_r": [43.9]})}
+
+    monkeypatch.setattr(catalogs, "_vizier", lambda: [CfaMirror()])
+    monkeypatch.setattr(catalogs, "load_exofop", lambda name: (None, "OK"))
+    monkeypatch.setattr(catalogs, "load_tess_ebs", lambda: (None, "OK"))
+    r = catalogs.cross_match("236757688", 272.6687, 70.9946, 2.21876)
+    assert [(m["id"], m["harmonic"]) for m in r["matches"]] == [("TYC 4433-413-1", 2)], r
+    assert summarize(r)["variable_match"] == ["TYC 4433-413-1 (EA)"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

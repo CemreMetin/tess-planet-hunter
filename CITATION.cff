@@ -11,8 +11,8 @@ license: MIT
 abstract: >-
   A zero-cost nightly GitHub Actions pipeline that searches NASA TESS light
   curves for transiting planets, with a local multi-sector vetter for the
-  survivors. It recovered known planets in a blind scan and produced one
-  uncatalogued planet candidate (TIC 65575657).
+  survivors. It recovered known planets in a blind scan and independently
+  recovered a previously listed planet candidate (TIC 65575657).
 keywords:
   - exoplanets
   - TESS

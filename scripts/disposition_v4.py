@@ -34,6 +34,7 @@ BUMP_SIG, CEN_SIG = 5.0, 5.0
 OVERRIDES = {  # manual dispositions after a full audit: tic -> (category, reference)
     "65575657": ("PC", "docs/results/TIC_65575657_audit.md"),
     "21099038": ("asteroid", "docs/results/TIC_21099038_tesscut.md"),
+    "236757688": ("NEB", "TESSCut S85/S86: 16-18% eclipses on TYC 4433-413-1 (43.9 arcsec; VSX EA; P = 2 x BLS period)"),
 }
 
 

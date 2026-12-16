@@ -32,7 +32,7 @@ tic_id,kind,sector,sde,period,depth_ppm,n_sectors,snr,category,reason,t_mid,dur_
 219868365,periodic,86,7.38,3.529003898705502,208.6083543869327,8.0,4.86526758142831,FA,combined SNR 4.9 < 7.1,,,
 229707225,periodic,86,9.1,13.022070348220064,383.10455741129704,8.0,15.598035240168382,NEB,"Fark goruntusu merkezi hedeften 25.29"" (5.52 sigma) kayik",,,
 46534808,periodic,85,7.26,2.037787635059761,769.3138051995488,4.0,5.790538027004387,FA,combined SNR 5.8 < 7.1,,,
-236757688,periodic,86,10.41,2.2187185305832147,8639.10226741786,8.0,165.902087416698,EB,LEO FP: odd_even: FP: odd-even transit differences,,,
+236757688,periodic,86,10.41,2.2187185305832147,8639.10226741786,8.0,165.902087416698,NEB,manual audit: TESSCut S85/S86: 16-18% eclipses on TYC 4433-413-1 (43.9 arcsec; VSX EA; P = 2 x BLS period),,,
 72186527,periodic,86,7.79,1.1865787332666933,1158.388954348163,2.0,5.558874521307116,FA,combined SNR 5.6 < 7.1,,,
 66320112,single,86,,,1729.5,,,gap_edge,0.3 h from a gap or sector edge,3649.5962,2.5,11.8
 34716062,single,85,,,2870.9,,,gap_edge,0.9 h from a gap or sector edge,3629.7202,8.0,9.21

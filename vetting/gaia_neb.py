@@ -55,8 +55,7 @@ def astrometry_flags(target):
 
 def gaia_neb(ra, dec, depth_frac, tmag=None):
     """Doner: {"status", "target", "flags", "dm_sg1", "neighbors_21", "neighbors_150"}."""
-    rows, status = _cone_rows("I/355/gaiadr3", ra, dec, CONE_FAR_ARCSEC,
-                              ["Source", "RA_ICRS", "DE_ICRS", "Gmag", "RUWE", "IPDfmp", "NSS", "pmRA", "pmDE"])
+    rows, status = _cone_rows("I/355/gaiadr3", ra, dec, CONE_FAR_ARCSEC)
     out = {"status": status, "target": None, "flags": [], "dm_sg1": sg1_delta_m(depth_frac), "neighbors_21": [], "neighbors_150": []}
     if rows is None:
         return out
