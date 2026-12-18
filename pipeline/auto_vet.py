@@ -17,6 +17,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import urllib.parse
 
 import numpy as np
@@ -48,6 +49,8 @@ V_SHAPE_WING_MIN = 0.45
 TESS_PIX_ARCSEC = 21.0
 CENTROID_SIGMA_MAX = 3.5
 CENTROID_ARCSEC_MAX = 2.5
+MAX_VET_RETRIES = 3
+MS_MIN_COMBINED_SNR = 7.1
 
 NASA_TAP_URL = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
 SIMBAD_TAP_URLS = (
@@ -57,6 +60,10 @@ SIMBAD_TAP_URLS = (
 SIMBAD_EB_OTYPES = ("EB*", "Al*", "bL*", "WU*", "SB*")
 SIMBAD_PLANET_OTYPES = ("Pl", "Pl?")
 SIMBAD_VAR_OTYPES = ("V*", "dS*", "RR*", "Cep", "Pu*", "LP*", "Mi*")
+EXOFOP_OBSNOTES_URL = "https://exofop.ipac.caltech.edu/tess/download_obsnotes.php?output=csv"
+EXOFOP_FILELIST_URL = "https://exofop.ipac.caltech.edu/tess/download_filelist.php?id={tic}&output=csv"
+EUMEMIC_CSV_URL = "https://raw.githubusercontent.com/eumemic/exoplanets/main/results_public/candidates_allsky.csv"
+_RUN_CACHE = {}
 
 
 # ------------------------------------------------------------------ 3-durumlu katalog kontrolu
@@ -135,14 +142,62 @@ def query_simbad_cone(ra, dec, radius_arcsec=21.0, timeout=25):
     return None, "QUERY_FAILED: " + ",".join(errors)
 
 
-def check_catalog_novelty(tic, ra, dec, period, cross_match_fn=None, nasa_fn=None, simbad_fn=None):
+def _cached_tic_set(key, url, pattern, timeout):
+    """Buyuk listeyi kosu basina bir kez indirir; hata da onbellege alinir (her adayda tekrar denenmez)."""
+    if key not in _RUN_CACHE:
+        try:
+            r = requests.get(url, timeout=timeout)
+            r.raise_for_status()
+            _RUN_CACHE[key] = (set(re.findall(pattern, r.text)), "OK")
+        except Exception as e:
+            _RUN_CACHE[key] = (None, f"UNKNOWN: {type(e).__name__}")
+    return _RUN_CACHE[key]
+
+
+def query_exofop_prior(tic, timeout=60):
+    """ExoFOP-TESS Observing Notes / Files. Doner: (hits | None, 'OK' | 'UNKNOWN: ...'); hata akisi kirmaz."""
+    tic = str(tic).strip().lstrip("0")
+    hits, status = [], "OK"
+    try:
+        r = requests.get(EXOFOP_FILELIST_URL.format(tic=tic), timeout=timeout)
+        r.raise_for_status()
+        lines = [ln for ln in r.text.splitlines() if ln.strip()]
+        # Buyuk indirmenin hemen ardindan ExoFOP bazen bos govdeli 200 doner: "dosya yok" sayilmaz
+        if not lines:
+            status = "UNKNOWN: empty_filelist"
+        elif len(lines) > 1:
+            hits.append("ExoFOP file")
+    except Exception as e:
+        status = f"UNKNOWN: {type(e).__name__}"
+    # Not uc noktasi id ile suzmuyor: tum notlar (~19 MB) indirilir, TIC ID sutunu taranir
+    notes, notes_status = _cached_tic_set("exofop_obsnotes", EXOFOP_OBSNOTES_URL, r"(?m)^\d+,(\d+),", timeout)
+    if notes is None:
+        status = notes_status
+    elif tic in notes:
+        hits.append("ExoFOP note")
+    return (hits if hits or status == "OK" else None), status
+
+
+def query_eumemic(tic, timeout=60):
+    """eumemic/exoplanets all-sky aday listesi (kosu basina 1 indirme). Doner: (hits | None, status)."""
+    tics, status = _cached_tic_set("eumemic", EUMEMIC_CSV_URL, r"(?m)^(\d+),", timeout)
+    if tics is None:
+        return None, status
+    return (["eumemic"] if str(tic).strip().lstrip("0") in tics else []), "OK"
+
+
+def check_catalog_novelty(tic, ra, dec, period, cross_match_fn=None, nasa_fn=None, simbad_fn=None,
+                          exofop_prior_fn=None, eumemic_fn=None):
     """3-durumlu katalog yenilik kontrolu: NO_MATCH | MATCH | FAILED.
 
     Herhangi bir katalog API'si zaman asimi/hata verirse asla NO_MATCH (temiz) donmez!
+    ExoFOP not/dosya ve eumemic kayitlari REJECT sebebi degildir: prior_report=True olarak isaretlenir.
     """
     cross_match_fn = cross_match_fn or catalogs.cross_match
     nasa_fn = nasa_fn or query_nasa_exoplanet_archive
     simbad_fn = simbad_fn or query_simbad_cone
+    exofop_prior_fn = exofop_prior_fn or query_exofop_prior
+    eumemic_fn = eumemic_fn or query_eumemic
 
     cat = cross_match_fn(str(tic), ra, dec, period)
     summary = catalogs.summarize(cat)
@@ -191,6 +246,12 @@ def check_catalog_novelty(tic, ra, dec, period, cross_match_fn=None, nasa_fn=Non
         elif m["kind"] == "variable" and match_kind == "none":
             match_kind = "variable"
 
+    prior_sources = []
+    for key, fn in (("exofop_prior", exofop_prior_fn), ("eumemic", eumemic_fn)):
+        hits, status = fn(str(tic))
+        sources[key] = status  # UNKNOWN yumusak uyaridir, FAILED sayilmaz
+        prior_sources += hits or []
+
     failed_sources = [k for k, v in sources.items() if str(v).startswith("QUERY_FAILED")]
 
     if matches:
@@ -206,6 +267,8 @@ def check_catalog_novelty(tic, ra, dec, period, cross_match_fn=None, nasa_fn=Non
         "matches": matches,
         "failed_sources": failed_sources,
         "sources": sources,
+        "prior_report": bool(prior_sources),
+        "prior_sources": prior_sources,
     }
 
 
@@ -404,6 +467,9 @@ def classify_candidate(catalog, physics, gaia):
     if open_42_bright:
         hold_reasons.append(f"21\"-42\" icinde parlak {len(open_42_bright)} komsu (dm < 3)")
 
+    if catalog.get("prior_report"):
+        hold_reasons.append(f"prior_report (bagimsiz kurtarma): {', '.join(catalog.get('prior_sources', []))}")
+
     if hold_reasons:
         return "HOLD", hold_reasons
 
@@ -510,10 +576,22 @@ def update_state_files(records, status_path=QUEUE_STATUS_PATH, analysis_path=ANA
     if not isinstance(analysis.get("candidates"), dict):
         analysis["candidates"] = {}
 
+    failed = analysis.setdefault("failed_attempts", {})
     for rec in records:
+        tic = str(rec["tic_id"])
         if rec.get("verdict") == "FAILED":
-            continue  # API hatasi alanlar kalici kaydedilmez; sonraki kosuda tekrar denenir
-        analysis["candidates"][str(rec["tic_id"])] = rec
+            # Gecici hata: MAX_VET_RETRIES kosuya kadar tekrar denenir, sonra HOLD olarak kilitlenir
+            last_error = "; ".join(rec.get("reasons", [])) or "unknown"
+            entry = failed.get(tic, {"count": 0})
+            entry = {"count": int(entry.get("count", 0)) + 1, "last_error": last_error}
+            if entry["count"] < MAX_VET_RETRIES:
+                failed[tic] = entry
+                continue
+            failed.pop(tic, None)
+            rec = {**rec, "verdict": "HOLD", "reasons": [f"auto_vet_failed_{MAX_VET_RETRIES}x: {last_error}"]}
+        else:
+            failed.pop(tic, None)
+        analysis["candidates"][tic] = rec
 
     analysis["updated_utc"] = now_utc
     save_json(analysis_path, analysis)
@@ -611,6 +689,67 @@ def _sector_label(value):
         return ""
 
 
+def multisector_check(tic, period, t0, dur_d, sector, data_uri, loader=None):
+    """Tum sektorleri (kesif sektoru dahil) birlestirir. Doner: n_sectors, combined_snr, z, loo_snr."""
+    from vetting import multisector as ms
+    loader = loader or ms.load_sectors
+    include = [(int(sector), data_uri)] if sector and data_uri else None
+    d = loader(tic, period, t0, dur_d, include=include)
+    t, f, e, s = d["time"], d["flux"], d["flux_err"], d["sector"]
+    try:
+        combined = float(ms.refine_bls(t, f, e, period, dur_d, aliases=(1.0,))[0]["snr"])
+    except RuntimeError:
+        combined = None  # taban cizgisi 2P'den kisa: tek-sektor fizik SNR'i gecerli kalir
+    sc = ms.sector_consistency(t, f, e, s, period, t0, dur_d)
+    return {
+        "n_sectors": int(len(np.unique(s))),
+        "sectors": sorted(int(x) for x in np.unique(s)),
+        "combined_snr": None if combined is None else round(combined, 2),
+        "z": None if sc.get("z") is None else round(float(sc["z"]), 2),
+        "loo_snr": None if sc.get("snr_loo") is None else round(float(sc["snr_loo"]), 2),
+    }
+
+
+def multisector_verdict(ms_res):
+    """Doner: (None | 'REJECT' | 'HOLD', gerekce)."""
+    from vetting.multisector import LOO_SNR_REJECT, LOO_SNR_REVIEW, SECTOR_Z_FLAG
+    comb, z, loo, n = ms_res.get("combined_snr"), ms_res.get("z"), ms_res.get("loo_snr"), ms_res.get("n_sectors", 1)
+    if comb is not None and comb < MS_MIN_COMBINED_SNR:
+        return "REJECT", f"multisector_low_snr: birlesik SNR={comb:.1f} < {MS_MIN_COMBINED_SNR} ({n} sektor)"
+    if z is not None and z >= SECTOR_Z_FLAG and loo is not None and loo < LOO_SNR_REJECT:
+        return "REJECT", f"single_sector_artifact: z={z:.1f}, LOO SNR={loo:.1f}"
+    if n >= 2 and loo is not None and loo < LOO_SNR_REVIEW:
+        return "HOLD", f"weak_loo_snr: LOO SNR={loo:.1f} < {LOO_SNR_REVIEW}"
+    return None, ""
+
+
+def _num(value, default=0.0):
+    try:
+        v = float(value)
+        return v if np.isfinite(v) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def failed_record(row, error):
+    """Istisna alan satir icin FAILED kaydi (DOSSIER tablosunun ihtiyac duydugu alanlarla)."""
+    return {
+        "tic_id": str(row["tic_id"]),
+        "sector": _sector_label(row.get("sector", "")),
+        "period": _num(row.get("period")),
+        "t0": _num(row.get("t0")),
+        "duration_h": _num(row.get("duration_h")),
+        "depth_ppm": _num(row.get("depth_ppm")),
+        "rp_rearth": 0.0,
+        "rp_rjup": 0.0,
+        "snr": 0.0,
+        "verdict": "FAILED",
+        "reasons": [str(error)[:300]],
+        "plot_path": "",
+        "vetted_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
 def vet_single_row(row, plots_dir=PLOTS_DIR):
     """scan_log satirini indirir, katalog+fizik+Gaia kontrolunden gecirir ve kayit dondurur."""
     from lightkurve.utils import TessQualityFlags
@@ -644,6 +783,16 @@ def vet_single_row(row, plots_dir=PLOTS_DIR):
     gaia = gaia_neb.gaia_neb(ra, dec, depth_frac, tmag=tmag) if np.isfinite(ra) and np.isfinite(dec) else {"status": "QUERY_FAILED: missing_coords"}
 
     verdict, reasons = classify_candidate(catalog, physics, gaia)
+    ms_res = None
+    if verdict == "READY":
+        try:
+            ms_res = multisector_check(tic, period, t0, dur_d, sector, data_uri)
+            ms_verdict, ms_reason = multisector_verdict(ms_res)
+            if ms_verdict:
+                verdict, reasons = ms_verdict, [ms_reason]
+        except Exception as e:
+            # Coklu-sektor dogrulamasi yapilamadan READY (Telegram alarmi) verilmez; kosu tekrar dener
+            verdict, reasons = "FAILED", [f"multisector: {type(e).__name__}: {e}"]
     now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     record = {
         "tic_id": tic,
@@ -663,6 +812,9 @@ def vet_single_row(row, plots_dir=PLOTS_DIR):
         "centroid_offset_arcsec": physics.get("centroid_offset_arcsec"),
         "centroid_sigma": physics.get("centroid_sigma"),
         "catalog_state": catalog["state"],
+        "prior_report": catalog.get("prior_report", False),
+        "prior_sources": catalog.get("prior_sources", []),
+        "multisector": ms_res,
         "verdict": verdict,
         "reasons": reasons,
         "plot_path": "",
@@ -691,17 +843,24 @@ def main(argv=None):
             print(f"  [dry-run] TIC {r['tic_id']} | P={r.get('period')}g | SDE={r.get('sde')} | S{r.get('sector')}")
         return 0
 
+    if not rows:
+        print("[auto-vet] Kuyruk bos; durum dosyalari degismedi.")
+        if args.notify:
+            from pipeline.telegram_notify import notify_new_ready
+            notify_new_ready()  # onceki kosuda gonderilemeyen bildirimler icin
+        return 0
+
     records = []
     for r in rows:
         try:
             rec = vet_single_row(r)
-            records.append(rec)
-            if args.private_logs and rec["verdict"] in ("READY", "HOLD"):
-                print(f"  [{rec['verdict']}] 1 aday siniflandirildi (detaylar yalnizca ozel Telegram / gizli cache icinde)")
-            else:
-                print(f"  [{rec['verdict']}] TIC {rec['tic_id']} | P={rec['period']:.4f}g | SNR={rec['snr']} | {'; '.join(rec['reasons'])}")
         except Exception as e:
-            print(f"  [FAILED] TIC {r['tic_id']} atlandi (sonraki kosuda tekrar denenecek): {type(e).__name__}: {e}")
+            rec = failed_record(r, f"{type(e).__name__}: {e}")
+        records.append(rec)
+        if args.private_logs and rec["verdict"] in ("READY", "HOLD", "FAILED"):
+            print(f"  [{rec['verdict']}] 1 aday siniflandirildi (detaylar yalnizca ozel Telegram / gizli cache icinde)")
+        else:
+            print(f"  [{rec['verdict']}] TIC {rec['tic_id']} | P={rec['period']:.4f}g | SNR={rec['snr']} | {'; '.join(rec['reasons'])}")
 
     qs, analysis = update_state_files(records)
     if args.notify:

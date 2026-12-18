@@ -40,6 +40,13 @@ def format_ready_message(rec, queue_status):
     exofop_url = f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}"
     mast_url = f"https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html?searchQuery=TIC+{tic}"
     odd_even = "Tek/çift uyumlu" if rec.get("odd_even_sigma") is not None else "Tek/çift ölçülemedi"
+    ms = rec.get("multisector") or {}
+    if ms.get("n_sectors"):
+        comb = "?" if ms.get("combined_snr") is None else f"{tr_num(ms['combined_snr'], 1)}σ"
+        loo = "yok" if ms.get("loo_snr") is None else f"{tr_num(ms['loo_snr'], 1)}σ"
+        ms_line = f"• Çok-sektör: {ms['n_sectors']} sektör · birleşik {comb} · LOO {loo}"
+    else:
+        ms_line = "• Çok-sektör: ölçülmedi"
     return "\n".join([
         "🪐 Yeni gezegen adayı!",
         f"TIC {tic} · Sektör {rec.get('sector') or '?'}",
@@ -47,6 +54,8 @@ def format_ready_message(rec, queue_status):
         f"• Dönem: {tr_num(rec.get('period', 0.0), 2)} gün · Boyut: ~{tr_num(rec.get('rp_rearth', 0.0), 1)} Dünya yarıçapı",
         f"• Derinlik: {tr_num(rec.get('depth_ppm', 0.0))} ppm · Sinyal: {tr_num(rec.get('snr', 0.0), 1)}σ",
         f"• Kontroller: {odd_even}, ikincil yok",
+        ms_line,
+        "• Öncelik: ExoFOP/eumemic temiz",
         "",
         *progress_lines("Gezegen Paketi", queue_status),
         "",
@@ -109,7 +118,7 @@ def notify_new_ready(
     notified = set(str(x) for x in qs.get("notified_tics", []))
     ready_new = [
         rec for rec in an.get("candidates", {}).values()
-        if rec.get("verdict") == "READY" and str(rec.get("tic_id")) not in notified
+        if rec.get("verdict") == "READY" and not rec.get("prior_report") and str(rec.get("tic_id")) not in notified
     ]
 
     def _try_send(fn, *a):

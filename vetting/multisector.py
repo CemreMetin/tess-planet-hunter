@@ -84,12 +84,14 @@ def _load_parts(sector_uris, period, t0, dur):
     return parts, crowd, lcs, meta
 
 
-def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS):
+def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS, include=None):
     """Doner: dict(time, raw, flux, flux_err, sector, sectors, crowdsap, meta, has_spoc_dv, provenance, extra, ...).
 
     SPOC 120 s yoksa TESS-SPOC FFI ana veri olur (v4 kuyrugu). SPOC < FFI_FILL_BELOW sektorse eksik sektorler
     TESS-SPOC ile "extra" olarak yuklenir: yalnizca sektor tutarlilik tablosuna girer (LEO/LPP karisik kadans gormez).
     period None ise kor (maskesiz) duzlestirme yapilir.
+    include=[(sektor, data_uri)]: secime ve SPOC listesine bakilmaksizin ana veriye eklenir (kesif FFI sektoru;
+    disarida kalirsa efemeris yalnizca eski sektorlerden gelir ve kayar).
     """
     all_sectors, has_dv = list_spoc_sectors(tic)
     ffi, _ = list_spoc_sectors(tic, provenance="TESS-SPOC")
@@ -99,14 +101,15 @@ def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS):
     if not all_sectors:
         raise RuntimeError(f"TIC {tic}: SPOC / TESS-SPOC isik egrisi yok")
     chosen = pick_sectors(all_sectors, max_sectors)
+    chosen += [(int(s), u) for s, u in include or [] if int(s) not in {int(c) for c, _ in chosen}]
     parts, crowd, lcs, meta = _load_parts(chosen, period, t0, dur)
     if not parts:
         raise RuntimeError(f"TIC {tic}: hicbir sektor indirilemedi")
     t, raw, flux, err, sector = (np.concatenate(x) for x in zip(*parts))
     order = np.argsort(t)
     extra = None
-    have = {s for s, _ in all_sectors}
-    fill = [(s, u) for s, u in ffi if s not in have] if len(all_sectors) < FFI_FILL_BELOW else []
+    have = {int(s) for s, _ in all_sectors + chosen}
+    fill = [(s, u) for s, u in ffi if int(s) not in have] if len(all_sectors) < FFI_FILL_BELOW else []
     if fill:
         xparts, _, xlcs, _ = _load_parts(pick_sectors(fill, max_sectors), period, t0, dur)
         if xparts:

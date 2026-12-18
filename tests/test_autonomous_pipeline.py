@@ -4,6 +4,11 @@ import os
 import tempfile
 
 import numpy as np
+import pytest
+
+import pipeline.auto_vet as auto_vet
+import vetting.multisector as multisector
+REAL_EXOFOP_PRIOR = auto_vet.query_exofop_prior  # autouse sahtesinden once yakalanir
 
 from pipeline.state import (
     half_day_seed,
@@ -26,6 +31,14 @@ from pipeline.auto_vet import (
 )
 from pipeline.telegram_notify import notify_new_ready, format_ready_message, format_bundle_complete_message
 from pipeline.sunday_digest import build_sunday_digest, send_sunday_digest
+
+
+@pytest.fixture(autouse=True)
+def _offline_prior_checks(monkeypatch):
+    """ExoFOP / eumemic once-kontrolleri testlerde aga cikmasin."""
+    monkeypatch.setattr(auto_vet, "query_exofop_prior", lambda tic: ([], "OK"))
+    monkeypatch.setattr(auto_vet, "query_eumemic", lambda tic: ([], "OK"))
+    auto_vet._RUN_CACHE.clear()
 
 
 def _synthetic_lc(period=3.2, t0=1.1, dur_d=0.12, depth=0.0025, odd_scale=1.0, sec_depth=0.0, v_shaped=False, seed=7):
@@ -321,3 +334,142 @@ def test_telegram_templates_are_turkish_and_hide_zero_rows():
 
     qs["counts"]["READY"] = 7
     assert "[██████████]" in build_sunday_digest(qs, {"candidates": {}}, now_utc=now)
+
+
+CLEAN_GAIA = {"status": "OK", "target": {"RUWE": 1.02}, "neighbors_21": [], "neighbors_150": []}
+CLEAN_PHYS = {"ok": True, "rp_rjup": 0.2, "odd_even_sigma": 0.5, "secondary_sigma": 0.0, "secondary_ratio": 0.0,
+              "snr": 10.0, "n_transits": 6, "shp": 0.2, "v_shape_ratio": 0.8}
+
+
+def test_failed_candidate_locks_as_hold_after_three_attempts():
+    with tempfile.TemporaryDirectory() as d:
+        paths = [os.path.join(d, n) for n in ("qs.json", "an.json", "dossier.md")]
+        scan_log = os.path.join(d, "scan.csv")
+        with open(scan_log, "w", encoding="utf-8") as fh:
+            fh.write("tic_id,status,period,t0,duration_h,sector,data_uri\n555,candidate,3.2,1.1,2.9,82,mast:x\n")
+        row = auto_vet._load_unvetted_candidates(scan_log, paths[1])[0]
+
+        for attempt in (1, 2, 3):
+            assert [r["tic_id"] for r in auto_vet._load_unvetted_candidates(scan_log, paths[1])] == ["555"]
+            _, an = update_state_files([auto_vet.failed_record(row, f"Timeout #{attempt}")], *paths)
+            if attempt < 3:
+                assert "555" not in an["candidates"]
+                assert an["failed_attempts"]["555"] == {"count": attempt, "last_error": f"Timeout #{attempt}"}
+
+        rec = an["candidates"]["555"]
+        assert rec["verdict"] == "HOLD" and rec["reasons"][0].startswith("auto_vet_failed_3x: Timeout #3")
+        assert "555" not in an["failed_attempts"]
+        assert auto_vet._load_unvetted_candidates(scan_log, paths[1]) == []  # 4. kosu: tekrar secilmez
+
+
+def test_empty_queue_writes_no_state(monkeypatch):
+    with tempfile.TemporaryDirectory() as d:
+        monkeypatch.setattr(auto_vet, "ANALYSIS_PATH", os.path.join(d, "an.json"))
+        monkeypatch.setattr(auto_vet, "update_state_files", lambda *a, **k: pytest.fail("bos kuyrukta yazim yapildi"))
+        assert auto_vet.main(["--scan-log", os.path.join(d, "yok.csv")]) == 0
+        assert os.listdir(d) == []
+
+
+def test_prior_report_holds_and_sends_no_telegram(monkeypatch):
+    clean = dict(cross_match_fn=lambda *a: {"matches": [], "status": {}},
+                 nasa_fn=lambda *a: ([], "OK"), simbad_fn=lambda *a: ([], "OK"))
+    cat = check_catalog_novelty("777", 10.0, 20.0, 3.2, **clean, eumemic_fn=lambda tic: (["eumemic"], "OK"))
+    assert cat["state"] == "NO_MATCH" and cat["prior_report"] and cat["prior_sources"] == ["eumemic"]
+    verdict, reasons = classify_candidate(cat, CLEAN_PHYS, CLEAN_GAIA)
+    assert verdict == "HOLD" and "eumemic" in reasons[-1]
+
+    # Gercek ExoFOP ayristirici, sahte HTTP yanitlariyla
+    class Resp:
+        def __init__(self, text):
+            self.text = text
+
+        def raise_for_status(self):
+            pass
+
+    notes = 'ID,TIC ID,Username,Groupname,TAG ID,Lastmod,notes\n49283,777,someone,,1,2026-12-18,"<div>note\n1,2,x</div>"\n'
+    files = "Type,File Name,File ID,Name,TOI,Date,User,Group,Tag,Description\n"
+    monkeypatch.setattr(auto_vet.requests, "get", lambda url, timeout: Resp(notes if "obsnotes" in url else files))
+    real = REAL_EXOFOP_PRIOR
+    assert real("777") == (["ExoFOP note"], "OK")
+    assert real("888") == ([], "OK")
+    monkeypatch.setattr(auto_vet.requests, "get", lambda url, timeout: Resp(notes if "obsnotes" in url else ""))
+    assert real("888") == (None, "UNKNOWN: empty_filelist")  # bos govde "dosya yok" sayilmaz
+
+    def boom(url, timeout):
+        raise TimeoutError
+    monkeypatch.setattr(auto_vet.requests, "get", boom)
+    auto_vet._RUN_CACHE.clear()
+    hits, status = real("777")
+    assert hits is None and status.startswith("UNKNOWN")
+    cat_unknown = check_catalog_novelty("777", 10.0, 20.0, 3.2, **clean, exofop_prior_fn=real,
+                                        eumemic_fn=lambda tic: ([], "OK"))
+    assert cat_unknown["state"] == "NO_MATCH" and not cat_unknown["prior_report"]
+
+    an = {"candidates": {"777": {"tic_id": "777", "verdict": "READY", "prior_report": True},
+                         "778": {"tic_id": "778", "verdict": "HOLD", "prior_report": True}}}
+    with tempfile.TemporaryDirectory() as d:
+        res = notify_new_ready({"counts": {"READY": 0}, "bundle_target": 5}, an, os.path.join(d, "q.json"), dry_run=True)
+    assert res["sent_ready"] == []
+
+
+def _two_sector_lc(depth_a, depth_b, period=3.2, t0=1.1, dur=0.12, noise=0.00025, seed=3):
+    rng = np.random.default_rng(seed)
+    t = np.concatenate([np.arange(0.0, 27.0, 200 / 86400), np.arange(60.0, 87.0, 200 / 86400)])
+    sec = np.where(t < 50, 82, 83)
+    inn = np.abs(((t - t0 + 0.5 * period) % period) - 0.5 * period) < 0.5 * dur
+    f = 1.0 + rng.normal(0, noise, len(t)) - np.where(sec == 82, depth_a, depth_b) * inn
+    return {"time": t, "flux": f, "flux_err": np.full(len(t), noise), "sector": sec}
+
+
+def test_multisector_rejects_low_snr_and_single_sector_artifact():
+    v, r = auto_vet.multisector_verdict({"n_sectors": 3, "combined_snr": 6.0, "z": 0.5, "loo_snr": 6.0})
+    assert v == "REJECT" and r.startswith("multisector_low_snr")
+    v, r = auto_vet.multisector_verdict({"n_sectors": 2, "combined_snr": 9.0, "z": 3.4, "loo_snr": 2.0})
+    assert v == "REJECT" and r.startswith("single_sector_artifact")
+    v, r = auto_vet.multisector_verdict({"n_sectors": 2, "combined_snr": 9.0, "z": 1.0, "loo_snr": 4.8})
+    assert v == "HOLD" and r.startswith("weak_loo_snr")
+    assert auto_vet.multisector_verdict({"n_sectors": 2, "combined_snr": 20.0, "z": 0.2, "loo_snr": 12.0})[0] is None
+
+    # Uctan uca: sinyal yalniz S82'de -> tek-sektor artefakti; iki sektorde -> gecer
+    loader = lambda depth_b: (lambda *a, **k: _two_sector_lc(0.003, depth_b))
+    art = auto_vet.multisector_check("1", 3.2, 1.1, 0.12, "82", "mast:x", loader=loader(0.0))
+    assert art["n_sectors"] == 2 and art["z"] >= 3 and art["loo_snr"] < 4.5
+    assert auto_vet.multisector_verdict(art)[0] == "REJECT"
+    real = auto_vet.multisector_check("1", 3.2, 1.1, 0.12, "82", "mast:x", loader=loader(0.003))
+    assert auto_vet.multisector_verdict(real)[0] is None, real
+
+
+def test_discovery_ffi_sector_included_despite_old_spoc(monkeypatch):
+    spoc = [(14, "mast:s14"), (15, "mast:s15"), (41, "mast:s41")]
+    ffi = [(14, "mast:f14"), (82, "mast:f82")]
+    monkeypatch.setattr(multisector, "list_spoc_sectors",
+                        lambda tic, provenance="SPOC": (spoc, True) if provenance == "SPOC" else (ffi, False))
+    loaded = []
+
+    def fake_parts(uris, period, t0, dur):
+        loaded.extend(uris)
+        parts = [(np.array([s * 30.0]), np.ones(1), np.ones(1), np.ones(1), np.array([s])) for s, _ in uris]
+        return parts, {s: 0.99 for s, _ in uris}, {s: None for s, _ in uris}, {}
+
+    monkeypatch.setattr(multisector, "_load_parts", fake_parts)
+    assert 82 not in multisector.load_sectors("9", 3.2, 1.1, 0.12)["sectors"]  # eski davranis: kesif sektoru disarida
+    loaded.clear()
+    d = multisector.load_sectors("9", 3.2, 1.1, 0.12, include=[(82, "mast:f82")])
+    assert 82 in d["sectors"] and 82 in d["sector"] and (82, "mast:f82") in loaded
+    assert d["extra_sectors"] == []  # ayni sektor ikinci kez extra olarak indirilmez
+
+    seen = {}
+    def spy(tic, period, t0, dur, include=None):
+        seen["include"] = include
+        return _two_sector_lc(0.003, 0.003)
+    auto_vet.multisector_check("9", 3.2, 1.1, 0.12, "82", "mast:f82", loader=spy)
+    assert seen["include"] == [(82, "mast:f82")]
+
+
+def test_ready_card_shows_multisector_and_priority():
+    rec = {"tic_id": "7", "sector": "82", "period": 4.3, "rp_rearth": 2.2, "depth_ppm": 1762, "snr": 10.4,
+           "odd_even_sigma": 0.3, "multisector": {"n_sectors": 3, "combined_snr": 14.3, "loo_snr": 9.1}}
+    msg = format_ready_message(rec, {"counts": {"READY": 1}, "bundle_target": 5})
+    assert "Çok-sektör: 3 sektör · birleşik 14,3σ · LOO 9,1σ" in msg
+    assert "Öncelik: ExoFOP/eumemic temiz" in msg
+    assert not any(w in msg for w in ("READY", "HOLD", "SNR"))
