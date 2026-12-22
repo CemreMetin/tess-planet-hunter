@@ -31,6 +31,8 @@ PRE_SAP_FIX_RUN = "2026-12-09T12:05:48+00:00"  # before e789aa7 (2026-12-09 12:3
 GAP_FIX_UTC = "2026-12-09T21:42:56+00:00"  # 839dfcd: single-transit GAP_DAYS 0.3 -> 0.15 d
 R_EARTH_PER_R_SUN = 109.1  # same constant as pipeline.single_transit
 P_BINS = [0.5, 1, 2, 4, 11]
+BRIGHT_SNR = 25  # injections that noise alone should not hide
+SDE_MIN = 7.0
 RP_BINS = [0.5, 1, 2, 4, 8, 22]
 DUR_BINS = [1.5, 3, 5, 10]
 SNR_BINS = [0, 3.5, 7.1, 10, 15, 25, 50, 1e9]
@@ -116,7 +118,7 @@ def figure(per, st, path):
     mid = np.digitize(per.expected_snr, SNR_BINS) - 1
     centers = [np.median(per.expected_snr[mid == i]) for i in range(len(SNR_BINS) - 1)]
     stages = [("BLS detection", per.detected_bls, "#257de0", "o", "-"),
-              ("after Stage-1 vetoes", per.passed_vetos, "#f47230", "s", "--")]
+              ("after vetoes", per.passed_vetos, "#f47230", "s", "--")]
     for label, ok, color, marker, ls in stages:
         kn = [(int(ok[mid == i].sum()), int((mid == i).sum())) for i in range(len(SNR_BINS) - 1)]
         frac = np.array([k / n for k, n in kn])
@@ -127,7 +129,7 @@ def figure(per, st, path):
     ax[0].text(SNR_MIN * 1.06, 0.04, "7.1", color="#666666", fontsize=7)
     ax[0].set(xscale="log", ylim=(-0.02, 1.02), xlabel="expected SNR (injected)", ylabel="fraction recovered",
               title="(a) periodic")
-    ax[0].legend(frameon=False, fontsize=7, loc="upper left")
+    ax[0].legend(frameon=False, fontsize=7, loc="lower right", handlelength=1.6, handletextpad=0.5)
     ax[0].grid(alpha=0.25, lw=0.5)
 
     def heat(a, k, n, xbins, ybins, xlabel, title):
@@ -135,8 +137,8 @@ def figure(per, st, path):
         im = a.imshow(frac, origin="lower", cmap=cmap, vmin=0, vmax=1, aspect="auto")
         for (i, j), nn in np.ndenumerate(n):
             if nn:
-                a.text(j, i, f"{k[i, j]}/{nn}", ha="center", va="center", fontsize=6.5,
-                       color="#ffffff" if frac[i, j] > 0.55 else "#191919")
+                a.text(j, i, f"{k[i, j]}/{nn}", ha="center", va="center", fontsize=7,
+                       color="#ffffff" if frac[i, j] > 0.35 else "#191919")
         a.set_xticks(np.arange(len(xbins)) - 0.5, [f"{x:g}" for x in xbins])
         a.set_yticks(np.arange(len(ybins)) - 0.5, [f"{y:g}" for y in ybins])
         a.set(xlabel=xlabel, title=title)
@@ -202,6 +204,16 @@ def main():
         lines.append(f"  Rp {lo_:g}-{hi_:g} Re: final {int((per.passed_vetos & snr_ok & m).sum())}/{int(m.sum())}")
     m = (per.rp_earth >= 2) & (per.rp_earth < 4) & (per.p_inj < 11)
     stat("PerSubNep", "Rp 2-4 Re, P 0.5-11 d: after vetoes and SNR>=7.1", int((per.passed_vetos & snr_ok & m).sum()), int(m.sum()))
+
+    bright = per.expected_snr >= BRIGHT_SNR
+    for key, lo_, hi_ in (("PerTwo", 2, 2), ("PerThree", 3, 3), ("PerFew", 2, 3), ("PerMid", 4, 5), ("PerMany", 6, 10**6)):
+        m = bright & per.n_tr_inj.between(lo_, hi_)
+        stat(key, f"expected_snr>={BRIGHT_SNR}, {lo_}-{hi_} transits: BLS detection", int((per.detected_bls & m).sum()), int(m.sum()))
+    missed = per[bright & per.n_tr_inj.between(2, 3) & ~per.detected_bls]
+    era_tex += [tex_number("NperFewMissed", len(missed)),
+                tex_number("NperFewSde", int(((missed.sde < SDE_MIN) & ((missed.p_rec / missed.p_inj - 1).abs() < 0.01)).sum()))]
+    m = (per.rp_earth >= 8) & (per.p_inj >= 4)
+    stat("PerGiant", "Rp 8-22 Re, P 4-11 d: after vetoes and SNR>=7.1", int((per.passed_vetos & snr_ok & m).sum()), int(m.sum()))
 
     clean = st[st.run_utc != PRE_SAP_FIX_RUN]
     pre = st[st.run_utc == PRE_SAP_FIX_RUN]
