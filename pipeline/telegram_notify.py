@@ -56,6 +56,7 @@ def format_ready_message(rec, queue_status):
         f"• Kontroller: {odd_even}, ikincil yok",
         ms_line,
         "• Öncelik: ExoFOP/eumemic temiz",
+        *(["⚠️ SIMBAD bakılmadı (servis kapalı)"] if rec.get("simbad_unchecked") else []),
         "",
         *progress_lines("Gezegen Paketi", queue_status),
         "",

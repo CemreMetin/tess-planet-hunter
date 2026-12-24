@@ -152,7 +152,7 @@ def test_physics_and_classification_ready_hold_eb_failed():
     assert v_ruwe == "HOLD"
 
     # 7. Catalog FAILED -> FAILED (never READY!)
-    fail_cat = {"state": "FAILED", "match_kind": "none", "matches": [], "failed_sources": ["simbad"]}
+    fail_cat = {"state": "FAILED", "match_kind": "none", "matches": [], "failed_sources": ["nasa_ea"]}
     v_fail, _ = classify_candidate(fail_cat, phys, clean_gaia)
     assert v_fail == "FAILED"
 
@@ -360,6 +360,34 @@ def test_failed_candidate_locks_as_hold_after_three_attempts():
         assert rec["verdict"] == "HOLD" and rec["reasons"][0].startswith("auto_vet_failed_3x: Timeout #3")
         assert "555" not in an["failed_attempts"]
         assert auto_vet._load_unvetted_candidates(scan_log, paths[1]) == []  # 4. kosu: tekrar secilmez
+
+
+def test_simbad_outage_is_warning_not_failure():
+    down = lambda *a: (None, "QUERY_FAILED: simbad.cds.unistra.fr:HTTPError")
+    clean = dict(cross_match_fn=lambda *a: {"matches": [], "status": {}}, simbad_fn=down)
+    cat = check_catalog_novelty("777", 10.0, 20.0, 3.2, **clean, nasa_fn=lambda *a: ([], "OK"))
+    assert cat["state"] == "NO_MATCH" and cat["simbad_unchecked"] and cat["failed_sources"] == []
+    verdict, reasons = classify_candidate(cat, CLEAN_PHYS, CLEAN_GAIA)
+    assert verdict == "READY" and reasons[-1] == auto_vet.SIMBAD_WARNING
+
+    # Diger kataloglarin hatasi hala durdurur
+    assert check_catalog_novelty("777", 10.0, 20.0, 3.2, **clean, nasa_fn=down)["state"] == "FAILED"
+
+    rec = {"tic_id": "777", "simbad_unchecked": True}
+    assert "SIMBAD bakılmadı" in format_ready_message(rec, {})
+    assert "SIMBAD" not in format_ready_message({"tic_id": "777"}, {})
+
+
+def test_simbad_locked_holds_are_requeued():
+    lock = "auto_vet_failed_3x: Katalog API hatasi (atlandi): "
+    reasons = {"1": lock + "simbad", "2": lock + "exofop_toi, simbad", "3": lock + "nasa_ea",
+               "4": "Gaia RUWE=2.40 >= 1.4", "5": f"{lock}nasa_ea; {auto_vet.SIMBAD_WARNING}"}
+    with tempfile.TemporaryDirectory() as d:
+        an, scan_log = os.path.join(d, "an.json"), os.path.join(d, "scan.csv")
+        auto_vet.save_json(an, {"candidates": {k: {"tic_id": k, "verdict": "HOLD", "reasons": [v]} for k, v in reasons.items()}})
+        with open(scan_log, "w", encoding="utf-8") as fh:
+            fh.write("tic_id,status\n" + "".join(f"{k},candidate\n" for k in reasons))
+        assert [r["tic_id"] for r in auto_vet._load_unvetted_candidates(scan_log, an)] == ["1", "2"]
 
 
 def test_empty_queue_writes_no_state(monkeypatch):

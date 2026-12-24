@@ -50,6 +50,7 @@ TESS_PIX_ARCSEC = 21.0
 CENTROID_SIGMA_MAX = 3.5
 CENTROID_ARCSEC_MAX = 2.5
 MAX_VET_RETRIES = 3
+SIMBAD_WARNING = "SIMBAD bakilmadi (servis kapali)"
 MS_MIN_COMBINED_SNR = 7.1
 
 NASA_TAP_URL = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
@@ -192,6 +193,7 @@ def check_catalog_novelty(tic, ra, dec, period, cross_match_fn=None, nasa_fn=Non
 
     Herhangi bir katalog API'si zaman asimi/hata verirse asla NO_MATCH (temiz) donmez!
     ExoFOP not/dosya ve eumemic kayitlari REJECT sebebi degildir: prior_report=True olarak isaretlenir.
+    Istisna SIMBAD: kesintisi adayi durdurmaz, simbad_unchecked=True uyarisi olarak tasinir.
     """
     cross_match_fn = cross_match_fn or catalogs.cross_match
     nasa_fn = nasa_fn or query_nasa_exoplanet_archive
@@ -252,7 +254,8 @@ def check_catalog_novelty(tic, ra, dec, period, cross_match_fn=None, nasa_fn=Non
         sources[key] = status  # UNKNOWN yumusak uyaridir, FAILED sayilmaz
         prior_sources += hits or []
 
-    failed_sources = [k for k, v in sources.items() if str(v).startswith("QUERY_FAILED")]
+    simbad_unchecked = str(simbad_status).startswith("QUERY_FAILED")
+    failed_sources = [k for k, v in sources.items() if k != "simbad" and str(v).startswith("QUERY_FAILED")]
 
     if matches:
         state = "MATCH"
@@ -266,6 +269,7 @@ def check_catalog_novelty(tic, ra, dec, period, cross_match_fn=None, nasa_fn=Non
         "match_kind": match_kind,
         "matches": matches,
         "failed_sources": failed_sources,
+        "simbad_unchecked": simbad_unchecked,
         "sources": sources,
         "prior_report": bool(prior_sources),
         "prior_sources": prior_sources,
@@ -470,10 +474,11 @@ def classify_candidate(catalog, physics, gaia):
     if catalog.get("prior_report"):
         hold_reasons.append(f"prior_report (bagimsiz kurtarma): {', '.join(catalog.get('prior_sources', []))}")
 
+    warnings = [SIMBAD_WARNING] if catalog.get("simbad_unchecked") else []
     if hold_reasons:
-        return "HOLD", hold_reasons
+        return "HOLD", hold_reasons + warnings
 
-    return "READY", ["Katalog (NO_MATCH) ve tum fiziksel/Gaia kontrolleri temiz"]
+    return "READY", ["Katalog (NO_MATCH) ve tum fiziksel/Gaia kontrolleri temiz"] + warnings
 
 
 # ------------------------------------------------------------------ Kompakt PNG grafigi
@@ -659,11 +664,17 @@ def write_dossier_md(candidates, queue_status, path=DOSSIER_PATH):
 
 
 # ------------------------------------------------------------------ Canli kosu giris noktasi
+def _simbad_locked(rec):
+    """SIMBAD kesintisi yuzunden 3 denemede HOLD'a kilitlenmis eski kayit; yeniden vetlenir."""
+    reason = "; ".join(rec.get("reasons", []))
+    return reason.startswith("auto_vet_failed_") and "Katalog API hatasi" in reason and "simbad" in reason
+
+
 def _load_unvetted_candidates(scan_log_path, analysis_path, max_candidates=20):
     if not os.path.exists(scan_log_path):
         return []
     analysis = load_json(analysis_path, {"candidates": {}})
-    done = set(analysis.get("candidates", {}).keys())
+    done = {tic for tic, rec in analysis.get("candidates", {}).items() if not _simbad_locked(rec)}
     df = pd.read_csv(scan_log_path, dtype={"tic_id": str})
     cand = df[df["status"] == "candidate"].drop_duplicates(subset=["tic_id"], keep="last")
     rows = [r for r in cand.to_dict("records") if str(r["tic_id"]) not in done]
@@ -789,7 +800,7 @@ def vet_single_row(row, plots_dir=PLOTS_DIR):
             ms_res = multisector_check(tic, period, t0, dur_d, sector, data_uri)
             ms_verdict, ms_reason = multisector_verdict(ms_res)
             if ms_verdict:
-                verdict, reasons = ms_verdict, [ms_reason]
+                verdict, reasons = ms_verdict, [ms_reason] + reasons[1:]
         except Exception as e:
             # Coklu-sektor dogrulamasi yapilamadan READY (Telegram alarmi) verilmez; kosu tekrar dener
             verdict, reasons = "FAILED", [f"multisector: {type(e).__name__}: {e}"]
@@ -814,6 +825,7 @@ def vet_single_row(row, plots_dir=PLOTS_DIR):
         "catalog_state": catalog["state"],
         "prior_report": catalog.get("prior_report", False),
         "prior_sources": catalog.get("prior_sources", []),
+        "simbad_unchecked": catalog["simbad_unchecked"],
         "multisector": ms_res,
         "verdict": verdict,
         "reasons": reasons,
