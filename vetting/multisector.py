@@ -32,8 +32,8 @@ def list_spoc_sectors(tic, max_retries=3, provenance="SPOC"):
 
 
 def pick_sectors(sectors, max_n=MAX_SECTORS):
-    """Gozlem tarihine (sektor numarasi) esit aralikla yayilmis en fazla max_n sektor; ilk ve son her zaman icinde."""
-    if len(sectors) <= max_n:
+    """Gozlem tarihine (sektor numarasi) esit aralikla yayilmis en fazla max_n sektor (None: hepsi); ilk ve son her zaman icinde."""
+    if max_n is None or len(sectors) <= max_n:
         return list(sectors)
     idx = np.unique(np.round(np.linspace(0, len(sectors) - 1, max_n)).astype(int))
     return [sectors[i] for i in idx]
@@ -66,10 +66,14 @@ def _load_parts(sector_uris, period, t0, dur):
     """Sektorleri indirir, medyanla normalize eder ve duzlestirir. Doner: (parts, crowd, lcs, meta)."""
     parts, crowd, lcs, meta = [], {}, {}, None
     for sec, uri in sector_uris:
-        try:
-            lc = download_lightcurve_from_uri(uri, timeout=90)
-        except Exception as e:
-            print(f"  sektor {sec} indirilemedi: {type(e).__name__}")
+        for attempt in (1, 2):
+            try:
+                lc = download_lightcurve_from_uri(uri, timeout=90)
+                break
+            except Exception as e:
+                lc = None
+                print(f"  sektor {sec} indirilemedi (deneme {attempt}/2): {type(e).__name__}")
+        if lc is None:
             continue
         t = np.asarray(lc.time.value, dtype=np.float64)
         med = float(np.nanmedian(lc.flux.value))
@@ -92,6 +96,7 @@ def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS, i
     period None ise kor (maskesiz) duzlestirme yapilir.
     include=[(sektor, data_uri)]: secime ve SPOC listesine bakilmaksizin ana veriye eklenir (kesif FFI sektoru;
     disarida kalirsa efemeris yalnizca eski sektorlerden gelir ve kayar).
+    max_sectors=None: SPOC sayisina bakilmaksizin erisilebilen butun sektorler yuklenir (kalan FFI sektorleri "extra" icinde).
     """
     all_sectors, has_dv = list_spoc_sectors(tic)
     ffi, _ = list_spoc_sectors(tic, provenance="TESS-SPOC")
@@ -109,12 +114,15 @@ def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS, i
     order = np.argsort(t)
     extra = None
     have = {int(s) for s, _ in all_sectors + chosen}
-    fill = [(s, u) for s, u in ffi if int(s) not in have] if len(all_sectors) < FFI_FILL_BELOW else []
+    fill = [(s, u) for s, u in ffi if int(s) not in have] if max_sectors is None or len(all_sectors) < FFI_FILL_BELOW else []
+    fill = pick_sectors(fill, max_sectors)
+    loaded = set(lcs)
     if fill:
-        xparts, _, xlcs, _ = _load_parts(pick_sectors(fill, max_sectors), period, t0, dur)
+        xparts, _, xlcs, _ = _load_parts(fill, period, t0, dur)
+        loaded |= set(xlcs)
         if xparts:
-            xt, xraw, _, xerr, xsec = (np.concatenate(x) for x in zip(*xparts))
-            extra = {"time": xt, "raw": xraw, "flux_err": xerr, "sector": xsec, "sectors": sorted(xlcs)}
+            xt, xraw, xflux, xerr, xsec = (np.concatenate(x) for x in zip(*xparts))
+            extra = {"time": xt, "raw": xraw, "flux": xflux, "flux_err": xerr, "sector": xsec, "sectors": sorted(xlcs)}
     return {
         "time": t[order], "raw": raw[order], "flux": flux[order], "flux_err": err[order], "sector": sector[order],
         "sectors": [s for s, _ in chosen if s in lcs], "n_available": len(all_sectors),
@@ -122,6 +130,7 @@ def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS, i
         "crowdsap": {int(k): (float(v) if v is not None else None) for k, v in crowd.items()},
         "crowdsap_audit": crowdsap_audit(list(crowd.values())), "meta": meta, "has_spoc_dv": has_dv,
         "provenance": provenance, "extra": extra, "extra_sectors": extra["sectors"] if extra else [],
+        "missing_sectors": [int(s) for s, _ in chosen + fill if s not in loaded],
     }
 
 
@@ -209,26 +218,33 @@ def sector_consistency(t, f, e, sector, period, t0, dur):
     return out
 
 
-def consistency_flag(sc):
-    """Doner: (None | 'REVIEW' | 'REJECT', mesaj).
+def consistency_level(z, loo):
+    """Tek kural kaynagi (dossier ve auto_vet). Doner: (None | 'REVIEW' | 'REJECT', neden kodu).
 
     z >= 3 ve LOO < 4.5 -> REJECT; z >= 3 -> REVIEW; LOO < 5.0 -> REVIEW (diger sektorlerde bagimsiz tekrar yok).
     """
-    z = sc.get("z")
     if z is None:
         return None, ""
-    loo = sc.get("snr_loo")
+    if z >= SECTOR_Z_FLAG:
+        return ("REJECT", "single_sector_artifact") if loo is not None and loo < LOO_SNR_REJECT else ("REVIEW", "sector_depth_mismatch")
+    if loo is not None and loo < LOO_SNR_REVIEW:
+        return "REVIEW", "weak_loo_snr"
+    return None, ""
+
+
+def consistency_flag(sc):
+    """Doner: (None | 'REVIEW' | 'REJECT', mesaj). Kural: consistency_level."""
+    z, loo = sc.get("z"), sc.get("snr_loo")
+    level, code = consistency_level(z, loo)
+    if level is None:
+        return None, ""
     loo_txt = "yok" if loo is None else f"{loo:.1f}"
     expected = sc["depth_max_ppm"] / sc["err_other_ppm"]
     detail = (f"S{sc['s_max']} {sc['depth_max_ppm']:.0f} ppm ({sc['snr_max']:.1f}σ), "
               f"diger sektorler {sc['depth_other_ppm']:.0f} ± {sc['err_other_ppm']:.0f} ppm ({sc['snr_other']:.1f}σ); "
               f"z={z:.1f}, LOO SNR={loo_txt} (beklenen ~{expected:.1f})")
-    if z >= SECTOR_Z_FLAG:
-        level = "REJECT" if loo is not None and loo < LOO_SNR_REJECT else "REVIEW"
-        return level, "Tek-sektor artefakti suphesi: " + detail
-    if loo is not None and loo < LOO_SNR_REVIEW:
-        return "REVIEW", "Diger sektorlerde bagimsiz tekrar yok: " + detail
-    return None, ""
+    title = "Diger sektorlerde bagimsiz tekrar yok: " if code == "weak_loo_snr" else "Tek-sektor artefakti suphesi: "
+    return level, title + detail
 
 
 def blind_bls(t, f, e, pmin=0.5, pmax=11.0):

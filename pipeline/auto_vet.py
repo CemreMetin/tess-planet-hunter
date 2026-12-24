@@ -2,7 +2,7 @@
 
 Bulut taramasi (pipeline.worker) sonrasi yeni adaylari 3-durumlu katalog yenilik kontrolu
 (NO_MATCH / MATCH / FAILED) ve fiziksel transit testlerinden (odd/even, ikincil tutulma,
-Rp <= 2.2 R_J, V/U sekli, min gecis/SNR, Gaia DR3 RUWE + 21"-42" komsu, centroid) gecirir.
+Rp <= 2.2 R_J, V/U sekli, min gecis/SNR, Gaia DR3 RUWE + 84" icindeki komsular, centroid) gecirir.
 
 Ciktilar (hafif, git'e uygun):
   auto_vet/QUEUE_STATUS.json
@@ -47,6 +47,7 @@ ODD_EVEN_SIGMA_MAX = 3.0
 SECONDARY_SIGMA_MAX = 3.0
 V_SHAPE_WING_MIN = 0.45
 TESS_PIX_ARCSEC = 21.0
+FAR_NEIGHBOR_ARCSEC = 4 * TESS_PIX_ARCSEC  # parlak yildizin PSF kanadi aperture'a buradan da sizar
 CENTROID_SIGMA_MAX = 3.5
 CENTROID_ARCSEC_MAX = 2.5
 MAX_VET_RETRIES = 3
@@ -470,6 +471,15 @@ def classify_candidate(catalog, physics, gaia):
     ]
     if open_42_bright:
         hold_reasons.append(f"21\"-42\" icinde parlak {len(open_42_bright)} komsu (dm < 3)")
+    # Kanat akisi uzaklikla duser: burada yalniz hedeften parlak yildiz gecisi taklit edebilir
+    open_far_bright = [
+        n for n in gaia.get("neighbors_150", [])
+        if 42.0 < n.get("sep_arcsec", 999) <= FAR_NEIGHBOR_ARCSEC
+        and not str(n.get("sg1", "")).startswith("Cleared")
+        and n.get("delta_mag") is not None and n["delta_mag"] < 0.0
+    ]
+    if open_far_bright:
+        hold_reasons.append(f"42\"-{FAR_NEIGHBOR_ARCSEC:.0f}\" icinde hedeften parlak {len(open_far_bright)} komsu")
 
     if catalog.get("prior_report"):
         hold_reasons.append(f"prior_report (bagimsiz kurtarma): {', '.join(catalog.get('prior_sources', []))}")
@@ -701,14 +711,19 @@ def _sector_label(value):
 
 
 def multisector_check(tic, period, t0, dur_d, sector, data_uri, loader=None):
-    """Tum sektorleri (kesif sektoru dahil) birlestirir. Doner: n_sectors, combined_snr, z, loo_snr."""
+    """Erisilebilen butun SPOC + TESS-SPOC sektorlerini birlestirir. Doner: n_sectors, combined_snr, z, loo_snr."""
     from vetting import multisector as ms
     loader = loader or ms.load_sectors
     include = [(int(sector), data_uri)] if sector and data_uri else None
-    d = loader(tic, period, t0, dur_d, include=include)
-    t, f, e, s = d["time"], d["flux"], d["flux_err"], d["sector"]
+    d = loader(tic, period, t0, dur_d, include=include, max_sectors=None)
+    if d.get("missing_sectors"):
+        raise RuntimeError(f"sektor indirilemedi: {d['missing_sectors']}")
+    keys = ("time", "flux", "flux_err", "sector")
+    t, f, e, s = (np.concatenate([d[k], d["extra"][k]]) if d.get("extra") else d[k] for k in keys)
     try:
-        combined = float(ms.refine_bls(t, f, e, period, dur_d, aliases=(1.0,))[0]["snr"])
+        # Taramanin tek-sektor periyodu uzak sektorlerde faz kaydirir; derinlikler rafine efemerisle karsilastirilir
+        best = ms.refine_bls(t, f, e, period, dur_d, aliases=(1.0,))[0]
+        combined, period, t0, dur_d = float(best["snr"]), best["period"], best["t0"], best["duration"]
     except RuntimeError:
         combined = None  # taban cizgisi 2P'den kisa: tek-sektor fizik SNR'i gecerli kalir
     sc = ms.sector_consistency(t, f, e, s, period, t0, dur_d)
@@ -723,15 +738,15 @@ def multisector_check(tic, period, t0, dur_d, sector, data_uri, loader=None):
 
 def multisector_verdict(ms_res):
     """Doner: (None | 'REJECT' | 'HOLD', gerekce)."""
-    from vetting.multisector import LOO_SNR_REJECT, LOO_SNR_REVIEW, SECTOR_Z_FLAG
+    from vetting.multisector import consistency_level
     comb, z, loo, n = ms_res.get("combined_snr"), ms_res.get("z"), ms_res.get("loo_snr"), ms_res.get("n_sectors", 1)
     if comb is not None and comb < MS_MIN_COMBINED_SNR:
         return "REJECT", f"multisector_low_snr: birlesik SNR={comb:.1f} < {MS_MIN_COMBINED_SNR} ({n} sektor)"
-    if z is not None and z >= SECTOR_Z_FLAG and loo is not None and loo < LOO_SNR_REJECT:
-        return "REJECT", f"single_sector_artifact: z={z:.1f}, LOO SNR={loo:.1f}"
-    if n >= 2 and loo is not None and loo < LOO_SNR_REVIEW:
-        return "HOLD", f"weak_loo_snr: LOO SNR={loo:.1f} < {LOO_SNR_REVIEW}"
-    return None, ""
+    level, code = consistency_level(z, loo)
+    if level is None:
+        return None, ""
+    loo_txt = "yok" if loo is None else f"{loo:.1f}"
+    return "REJECT" if level == "REJECT" else "HOLD", f"{code}: z={z:.1f}, LOO SNR={loo_txt} ({n} sektor)"
 
 
 def _num(value, default=0.0):

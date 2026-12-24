@@ -487,11 +487,78 @@ def test_discovery_ffi_sector_included_despite_old_spoc(monkeypatch):
     assert d["extra_sectors"] == []  # ayni sektor ikinci kez extra olarak indirilmez
 
     seen = {}
-    def spy(tic, period, t0, dur, include=None):
+    def spy(tic, period, t0, dur, include=None, **k):
         seen["include"] = include
         return _two_sector_lc(0.003, 0.003)
     auto_vet.multisector_check("9", 3.2, 1.1, 0.12, "82", "mast:f82", loader=spy)
     assert seen["include"] == [(82, "mast:f82")]
+
+
+def test_multisector_depth_mismatch_is_hold():
+    """Diger sektorlerde sinyal var (LOO yuksek) ama derinlik tutmuyor: READY degil, insan incelemesi."""
+    v, r = auto_vet.multisector_verdict({"n_sectors": 6, "combined_snr": 23.2, "z": 7.99, "loo_snr": 19.3})
+    assert v == "HOLD" and r.startswith("sector_depth_mismatch"), (v, r)
+    # Dusuk SNR ve zayif LOO kararlari z dalindan etkilenmez
+    assert auto_vet.multisector_verdict({"n_sectors": 6, "combined_snr": 6.0, "z": 7.99, "loo_snr": 19.3})[0] == "REJECT"
+    assert auto_vet.multisector_verdict({"n_sectors": 6, "combined_snr": 9.0, "z": 7.99, "loo_snr": 2.0})[0] == "REJECT"
+
+
+def test_real_planet_survives_rough_scan_period():
+    """Tek sektorden gelen kaba P, uzak sektorde faz kaydirir: derinlik karsilastirmasi rafine efemerisle yapilmali."""
+    lc = _two_sector_lc(0.003, 0.003)
+    res = auto_vet.multisector_check("1", 3.206, 1.1, 0.12, "82", "mast:x", loader=lambda *a, **k: lc)
+    assert res["z"] < 3 and auto_vet.multisector_verdict(res)[0] is None, res
+
+
+def _fake_mast(monkeypatch, spoc, ffi, depths, broken=()):
+    """Agsiz MAST: SPOC / TESS-SPOC listeleri ve sektor basina sentetik egri (P=3.2 g, 60 g aralikli sektorler)."""
+    monkeypatch.setattr(multisector, "list_spoc_sectors",
+                        lambda tic, provenance="SPOC": ([(s, f"spoc:{s}") for s in spoc], False) if provenance == "SPOC"
+                        else ([(s, f"ffi:{s}") for s in ffi], False))
+    all_sec = sorted(set(spoc) | set(ffi))
+
+    def download(uri, timeout=90):
+        sec = int(uri.split(":")[1])
+        if sec in broken:
+            raise TimeoutError(uri)
+        t = 60.0 * all_sec.index(sec) + np.arange(0.0, 27.0, 200 / 86400)
+        inn = np.abs(((t - 1.1 + 1.6) % 3.2) - 1.6) < 0.06
+        f = 1.0 + np.random.default_rng(sec).normal(0, 0.00025, len(t)) - depths.get(sec, 0.0) * inn
+        val = lambda x: type("Q", (), {"value": x})()
+        return type("LC", (), {"time": val(t), "flux": val(f), "flux_err": val(np.full(len(t), 0.00025)), "meta": {}})()
+
+    monkeypatch.setattr(multisector, "download_lightcurve_from_uri", download)
+
+
+@pytest.mark.parametrize("spoc, ffi", [
+    ([14, 15, 41], [14, 15, 41, 50, 51, 52, 53, 54, 55, 56, 82]),  # 2 dk SPOC >= 3 sektor: FFI hic bakilmiyordu
+    ([], list(range(50, 62)) + [82]),  # yalniz FFI: ilk 8 sektorle sinirliydi
+])
+def test_all_ffi_sectors_enter_the_decision(monkeypatch, spoc, ffi):
+    _fake_mast(monkeypatch, spoc, ffi, depths={82: 0.0004})
+    res = auto_vet.multisector_check("9", 3.2, 1.1, 0.12, "82", "ffi:82")
+    assert res["sectors"] == sorted(set(spoc) | set(ffi)), res
+    assert auto_vet.multisector_verdict(res)[0] in ("REJECT", "HOLD"), res
+    _fake_mast(monkeypatch, spoc, ffi, depths={s: 0.0004 for s in spoc + ffi})
+    res = auto_vet.multisector_check("9", 3.2, 1.1, 0.12, "82", "ffi:82")
+    assert auto_vet.multisector_verdict(res)[0] is None, res
+
+
+def test_unloadable_sector_blocks_the_decision(monkeypatch):
+    """Inmeyen sektor sessizce atlanirsa eksik veriyle READY cikar; hata vet_single_row'da FAILED olur ve tekrar denenir."""
+    _fake_mast(monkeypatch, [], [50, 51, 82], depths={s: 0.003 for s in (50, 51, 82)}, broken=(51,))
+    with pytest.raises(RuntimeError, match="51"):
+        auto_vet.multisector_check("9", 3.2, 1.1, 0.12, "82", "ffi:82")
+
+
+def test_bright_neighbor_beyond_42_arcsec_holds():
+    def verdict(sep, dm):
+        nb = {"sep_arcsec": sep, "delta_mag": dm, "sg1": "Needs centroid/SG1 check"}
+        return classify_candidate({"state": "NO_MATCH"}, CLEAN_PHYS, {**CLEAN_GAIA, "neighbors_150": [nb]})
+    v, r = verdict(76.1, -1.9)
+    assert v == "HOLD" and "42" in r[0], r
+    assert verdict(76.1, 0.7)[0] == "READY"  # hedeften sonuk
+    assert verdict(94.6, -1.9)[0] == "READY"  # 4 pikselden uzak
 
 
 def test_ready_card_shows_multisector_and_priority():
