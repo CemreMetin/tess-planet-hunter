@@ -108,6 +108,9 @@ def load_sectors(tic, period=None, t0=None, dur=None, max_sectors=MAX_SECTORS, i
     chosen = pick_sectors(all_sectors, max_sectors)
     chosen += [(int(s), u) for s, u in include or [] if int(s) not in {int(c) for c, _ in chosen}]
     parts, crowd, lcs, meta = _load_parts(chosen, period, t0, dur)
+    lost = [int(s) for s, _ in include or [] if s not in lcs]
+    if lost:
+        raise RuntimeError(f"TIC {tic}: kesif sektoru indirilemedi: {lost}")
     if not parts:
         raise RuntimeError(f"TIC {tic}: hicbir sektor indirilemedi")
     t, raw, flux, err, sector = (np.concatenate(x) for x in zip(*parts))

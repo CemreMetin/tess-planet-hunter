@@ -22,21 +22,28 @@ RUWE_REJECT = 1.4
 
 # ---------------------------------------------------------------- parametre cozumu
 def params_from_logs(tic):
-    """scan_log.csv (son sonlu periyotlu satir) -> pending batch npz. Doner: (P, T0, dur_h, kaynak) | None."""
-    path = os.path.join("data", "scan_log.csv")
-    if os.path.exists(path):
+    """scan_log_v4 -> scan_log (son aday satiri, yoksa son sonlu periyotlu satir) -> pending batch npz.
+
+    Doner: (P, T0, dur_h, kaynak, kesif sektoru [(sektor, data_uri)] | None) | None.
+    """
+    for name in ("scan_log_v4", "scan_log"):
+        path = os.path.join("data", f"{name}.csv")
+        if not os.path.exists(path):
+            continue
         df = pd.read_csv(path, dtype={"tic_id": str})
         df = df[(df["tic_id"] == str(tic)) & np.isfinite(pd.to_numeric(df["period"], errors="coerce"))]
         if len(df):
-            r = df.iloc[-1]
-            return float(r["period"]), float(r["t0"]), float(r["duration_h"]), "scan_log"
+            cand = df[df["status"] == "candidate"]
+            r = (cand if len(cand) else df).iloc[-1]
+            found_in = [(int(r["sector"]), r["data_uri"])] if pd.notna(r["sector"]) and pd.notna(r["data_uri"]) else None
+            return float(r["period"]), float(r["t0"]), float(r["duration_h"]), name, found_in
     for path in sorted(glob.glob(os.path.join("pending_candidates", "*.npz")), reverse=True):
         with np.load(path, allow_pickle=True) as d:
             tics = d["tic_ids"].astype(str)
             if str(tic) in tics and "t0" in d:
                 i = int(np.where(tics == str(tic))[0][0])
                 s = d["scalars"][i]
-                return float(s[0]), float(d["t0"][i]), float(s[5]), os.path.basename(path)
+                return float(s[0]), float(d["t0"][i]), float(s[5]), os.path.basename(path), None
     return None
 
 
@@ -105,18 +112,18 @@ def decide(r):
 def run_one(tic, period=None, t0=None, dur_h=None, outdir=DOSSIER_DIR):
     tic = str(tic)
     src = "cli"
-    if period is None:
-        found = params_from_logs(tic)
-        if found:
-            period, t0, dur_h, src = found
+    found = params_from_logs(tic)
+    include = found[4] if found else None  # periyot disaridan gelse de sinyalin bulundugu sektor fite girer
+    if period is None and found:
+        period, t0, dur_h, src = found[:4]
     print(f"TIC {tic}: sektorler indiriliyor...")
     if period is None or t0 is None or not np.isfinite(t0):
-        ms = multisector.load_sectors(tic)
+        ms = multisector.load_sectors(tic, include=include)
         first = ms["sector"] == ms["sectors"][0]
         period, t0, dur = multisector.blind_bls(ms["time"][first], ms["flux"][first], ms["flux_err"][first])
         dur_h, src = dur * 24, f"blind_bls_S{ms['sectors'][0]}"
     else:
-        ms = multisector.load_sectors(tic, period, t0, dur_h / 24)
+        ms = multisector.load_sectors(tic, period, t0, dur_h / 24, include=include)
     print(f"  baslangic efemerisi ({src}): P={period:.5f} T0={t0:.4f} dur={dur_h:.2f}h | sektorler {ms['sectors']}")
 
     best, aliases = multisector.refine_bls(ms["time"], ms["flux"], ms["flux_err"], period, dur_h / 24)
@@ -149,7 +156,8 @@ def run_one(tic, period=None, t0=None, dur_h=None, outdir=DOSSIER_DIR):
     print("  Gaia DR3 + NEB...")
     g = gaia_neb.gaia_neb(ra, dec, depth, float(tmag) if tmag is not None else None)
     in_per_sector = {s: int(np.sum((ms["sector"] == s) & multisector.transit_mask(ms["time"], P, T0, dur, width=0.8))) for s in ms["sectors"]}
-    primary = max(in_per_sector, key=in_per_sector.get)
+    # FFI kesif sektorunun TPF'i yok: centroid icin 2 dk SPOC sektorleri oncelikli
+    primary = max([s for s in ms["sectors"] if s in ms["all_sectors"]] or ms["sectors"], key=in_per_sector.get)
     print(f"  TPF centroid (S{primary})...")
     cen = pixel_centroid.pixel_centroid(tic, primary, ra, dec, P, T0, dur)
     gaia_neb.apply_centroid_clearance(g, cen)
@@ -202,6 +210,9 @@ def exofop_note(r):
     leo = "LEO-Vetter FA/FP passed" if not (fs["leo"]["FA"] or fs["leo"]["FP"]) else \
         f"LEO-Vetter flags: {len(fs['leo']['FA'])} FA, {len(fs['leo']['FP'])} FP"
     product = "TESS SPOC 2-min" if r["multisector"].get("provenance", "SPOC") == "SPOC" else "TESS-SPOC FFI"
+    ffi = [f"S{s}" for s in r["multisector"]["sectors"] if s not in r["multisector"]["all_sectors"]]
+    if ffi:
+        product += f" + TESS-SPOC FFI ({','.join(ffi)})"
     return (f"Transit-like signal in {product} PDCSAP, sectors {','.join(map(str, r['multisector']['sectors']))}. "
             f"P={_pm(p['period'], '.6f')} d, Epoch={p['t0']['value'] + BTJD_OFFSET:.5f} ± {p['t0']['sigma']:.5f} BJD_TDB, "
             f"depth={_pm(p['depth_ppm'], '.0f')} ppm, duration={_pm(p['dur_h'], '.3f')} h. "

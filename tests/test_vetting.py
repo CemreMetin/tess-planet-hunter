@@ -157,6 +157,60 @@ def test_single_sector_has_no_gate():
     assert sc["z"] is None and sc["status"] == "tek_sektor" and consistency_flag(sc)[0] is None
 
 
+def _log_row(**kw):
+    return {"tic_id": "77", "status": "candidate", "period": 2.7551, "t0": 3453.14, "duration_h": 1.8, "sector": 79, "data_uri": "ffi:79", **kw}
+
+
+def test_params_and_discovery_sector_from_scan_logs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    v3 = pd.DataFrame([_log_row(tic_id="77", sector=5, data_uri="spoc:5"), _log_row(tic_id="88", sector=6, data_uri="spoc:6")])
+    v3.to_csv("data/scan_log.csv", index=False)
+    v4 = pd.DataFrame([_log_row(), _log_row(status="sde_low", period=9.9, sector=80, data_uri="ffi:80"),
+                       _log_row(tic_id="99", data_uri=np.nan)])
+    v4.to_csv("data/scan_log_v4.csv", index=False)
+    # v4 once gelir; ayni yildizin sonraki sinyalsiz sektoru kesif satirinin yerini almaz
+    assert run_dossier.params_from_logs("77") == (2.7551, 3453.14, 1.8, "scan_log_v4", [(79, "ffi:79")])
+    assert run_dossier.params_from_logs("88")[3:] == ("scan_log", [(6, "spoc:6")])
+    assert run_dossier.params_from_logs("99")[4] is None
+    assert run_dossier.params_from_logs("11") is None
+
+
+def test_run_one_always_loads_discovery_sector(monkeypatch):
+    """Periyot komut satirindan gelse de kesif sektoru fite girer."""
+    monkeypatch.setattr(run_dossier, "params_from_logs", lambda tic: (2.7551, 3453.14, 1.8, "scan_log_v4", [(79, "ffi:79")]))
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def spy(tic, period=None, t0=None, dur=None, include=None):
+        seen.append((period, include))
+        raise Stop
+    monkeypatch.setattr(run_dossier.multisector, "load_sectors", spy)
+    for args in ((), (2.76, 3453.1, 2.0)):
+        try:
+            run_dossier.run_one("77", *args)
+        except Stop:
+            pass
+    assert seen == [(2.7551, [(79, "ffi:79")]), (2.76, [(79, "ffi:79")])]
+
+
+def test_missing_discovery_sector_is_an_error(monkeypatch):
+    from vetting import multisector
+    monkeypatch.setattr(multisector, "list_spoc_sectors", lambda tic, provenance="SPOC": ([(25, "a"), (51, "b"), (52, "c")], False))
+    part = lambda s: (np.array([s * 30.0]), np.ones(1), np.ones(1), np.ones(1), np.array([s]))
+    monkeypatch.setattr(multisector, "_load_parts", lambda uris, *a: (
+        [part(s) for s, _ in uris if s != 79], {}, {s: None for s, _ in uris if s != 79}, {}))
+    assert multisector.load_sectors("77", 2.7, 1.0, 0.1)["sectors"] == [25, 51, 52]
+    try:
+        multisector.load_sectors("77", 2.7, 1.0, 0.1, include=[(79, "ffi:79")])
+    except RuntimeError as ex:
+        assert "79" in str(ex)
+    else:
+        raise AssertionError("kesif sektoru olmadan devam edildi")
+
+
 def _fake_result():
     t = np.arange(1325.0, 1352.0, 10.0 / 1440.0)
     f = 1 + np.random.default_rng(2).normal(0, 1e-3, t.size)
@@ -198,6 +252,10 @@ def test_decision_and_outputs():
         md = open(os.path.join(folder, "dossier.md"), encoding="utf-8").read()
         assert "**Karar: REVIEW**" in md and "BJD_TDB" in md and "QUERY_FAILED" in md
         assert os.path.getsize(os.path.join(folder, "diagnostic_sheet.png")) > 20000
+    r["multisector"].update(sectors=[1, 82], all_sectors=[1])
+    assert "TESS-SPOC FFI (S82)" in run_dossier.exofop_note(r)
+    r["multisector"]["sectors"] = [1]
+    assert "FFI" not in run_dossier.exofop_note(r)
     r["catalog"]["status"]["vsx"] = "OK"
     r["catalog_summary"] = summarize(r["catalog"])
     assert run_dossier.decide(r)["decision"] == "PASS"
