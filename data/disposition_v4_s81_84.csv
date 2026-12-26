@@ -1,0 +1,160 @@
+tic_id,kind,sector,sde,period,depth_ppm,n_sectors,snr,category_rule,reason,error,t_mid,dur_h,ses,category_final,audit_ref
+434207924,periodic,84,7.66,4.253124808781559,949.0540066076868,3.0,5.377925087689129,FA,combined SNR 5.4 < 7.1,,,,,FA,
+434262224,periodic,83,8.98,0.693685408262174,1485.006048430895,2.0,6.287802033064898,FA,combined SNR 6.3 < 7.1,,,,,FA,
+137152419,periodic,82,7.35,1.075206722313802,474.32007149722887,7.0,5.403000643466225,FA,combined SNR 5.4 < 7.1,,,,,FA,
+435207860,periodic,83,7.1,3.547191937318256,2710.616062082255,2.0,5.998817018009292,FA,combined SNR 6.0 < 7.1,,,,,FA,
+60717613,periodic,83,8.52,3.692720748631718,1247.131774509215,2.0,10.002500683719491,PC,"RUWE=2.83; 21"" icinde SG1 ile elenemeyen 3 komsu; Centroid: FAILED: TPF indirilemedi (RuntimeError: TIC 60717613 S83: SPOC TPF yok)",,,,,HOLD,"manual audit 2026-12-14: RUWE 2.83, Gaia companion at 1.22 arcsec"
+434113150,periodic,83,7.14,7.090129805696202,638.657896309428,2.0,6.05307987654677,FA,combined SNR 6.1 < 7.1,,,,,FA,
+406542132,periodic,84,12.65,2.5337859519650654,5345.536617419934,2.0,18.27823041749026,NEB,"Fark goruntusu merkezi hedeften 13.38"" (7.22 sigma) kayik",,,,,NEB,
+115480780,periodic,84,8.2,0.4360892296758105,952.5691286302196,2.0,11.65711418182072,EB,"LEO FP: secondary: FP: significant secondary; Fark goruntusu merkezi hedeften 34.88"" (12.33 sigma) kayik",,,,,NEB,"manual audit 2026-12-14: difference image 34.9 arcsec off, 8.1 arcsec from a VSX EB with P = 2 x BLS period"
+58019243,periodic,84,12.21,2.160445381339188,5393.85300515835,3.0,21.37461041111316,NEB,"Fark goruntusu merkezi hedeften 36.86"" (53.8 sigma) kayik",,,,,NEB,
+258635526,periodic,83,7.07,1.9498851164523567,878.0961673989153,2.0,6.032952091105275,FA,combined SNR 6.0 < 7.1,,,,,FA,
+330452430,periodic,82,7.0,5.478682191489361,1093.6813073495682,2.0,5.697157055631934,FA,combined SNR 5.7 < 7.1,,,,,FA,
+287927016,periodic,83,8.41,5.405334570715096,2145.7642282882125,2.0,8.621489275275545,PC,LEO FA: weak: FA: signal too weak; invalid_transits: FA: not enough valid transits; non_unique: FA: events not unique in phased light curve; chases: FA: events not unique in local light curve; bad_fit,,,,,HOLD,manual audit 2026-12-14: S15 difference image 82 arcsec off
+421995659,periodic,83,8.3,2.836550550640433,872.2772151273958,4.0,5.275309118437175,FA,combined SNR 5.3 < 7.1,,,,,FA,
+126996926,periodic,84,7.41,0.5593912776114749,145.89951268921658,4.0,8.315149044301199,SYS,"Tek-sektor artefakti suphesi: S17 239 ppm (18.3σ), diger sektorler 76 ± 9 ppm (8.4σ); z=5.7, LOO SNR=3.4 (beklenen ~26.2)",,,,,SYS,
+283681691,periodic,82,7.14,0.5886955685800603,164.20174524465844,2.0,5.939295300069253,FA,combined SNR 5.9 < 7.1,,,,,FA,
+258600353,periodic,83,7.02,8.517828506092124,2071.0048128721114,2.0,11.76679821577972,PC,LEO FA: weak: FA: signal too weak; invalid_transits: FA: not enough valid transits; non_unique: FA: events not unique in phased light curve; chases: FA: events not unique in local light curve; bad_fit,,,,,SYS,"manual audit 2026-12-14: only 2 events, 4-11 h from data gaps, no event at the midpoint in S70, not localised"
+248487834,periodic,82,7.77,3.728059234456929,911.601405272056,2.0,8.699716444062144,PC,"Diger sektorlerde bagimsiz tekrar yok: S82 1118 ppm (5.9σ), diger sektorler 767 ± 223 ppm (3.4σ); z=1.1, LOO SNR=4.6 (beklenen ~5.0); CROWDSAP: CROWDSAP sektorler arasi fark=0.053 > 0.05; Centroid: FA",,,,,HOLD,"manual audit 2026-12-14: weak, SNR 8.7, Gaia query empty"
+275230628,periodic,83,7.01,6.27737571991668,559.5619828064295,3.0,6.651147061462508,FA,combined SNR 6.7 < 7.1,,,,,FA,
+375939912,periodic,82,7.6,4.300393294028723,744.2696672738523,2.0,12.601270840926738,PC,Centroid: FAILED: TPF indirilemedi (RuntimeError: TIC 375939912 S82: SPOC TPF yok),,,,,PC,docs/results/TIC_375939912_audit.md
+248208738,periodic,81,8.23,0.8367958914572864,392.6092643683864,1.0,4.482649074662898,FA,combined SNR 4.5 < 7.1,,,,,FA,
+151832085,periodic,81,7.05,0.5012036317190728,256.3661921535429,2.0,6.046436314092921,FA,combined SNR 6.0 < 7.1,,,,,FA,
+217856057,periodic,83,8.7,5.018986833556427,1879.251046240597,2.0,6.086214685913919,FA,combined SNR 6.1 < 7.1,,,,,FA,
+91170592,periodic,83,13.19,0.9155532313870296,2909.389267105642,2.0,12.632907565122638,PC,"21"" icinde SG1 ile elenemeyen 2 komsu; Centroid: FAILED: TPF indirilemedi (RuntimeError: TIC 91170592 S56: SPOC TPF yok)",,,,,HOLD,manual audit 2026-12-14: 3.5 sigma offset towards a 14.7 arcsec neighbour
+194258999,periodic,84,7.33,2.0698694873411285,254.52201680776184,2.0,7.036991105077402,FA,combined SNR 7.0 < 7.1,,,,,FA,
+194327365,periodic,84,7.42,0.6579551850713502,822.1506230687819,3.0,5.808502845251308,FA,combined SNR 5.8 < 7.1,,,,,FA,
+265855820,periodic,82,7.02,2.6024371005025126,1219.5569860014828,1.0,7.197652009529548,PC,LEO FA: bad_fit: FA: bad transit model fit; chi: FA: inconsistent transit SNRs; Centroid: FAILED: TPF indirilemedi (RuntimeError: TIC 265855820 S82: SPOC TPF yok),,,,,HOLD,"manual audit 2026-12-14: single sector, SNR 7.2, not localised"
+432025520,periodic,84,8.28,0.5985462472222223,188.57820385266007,2.0,6.532820559549815,FA,combined SNR 6.5 < 7.1,,,,,FA,
+240488148,periodic,83,9.05,1.5125153503515414,366.5158630158284,6.0,16.4396623939918,PC,"CROWDSAP: CROWDSAP sektorler arasi fark=0.054 > 0.05; 21"" icinde SG1 ile elenemeyen 4 komsu; Centroid: FAILED: TPF indirilemedi (RuntimeError: TIC 240488148 S56: SPOC TPF yok)",,,,,PC,docs/results/TIC_240488148_audit.md
+408371932,periodic,83,7.16,6.502985678987342,1532.64554354214,4.0,6.420260150360621,FA,combined SNR 6.4 < 7.1,,,,,FA,
+411473456,periodic,83,7.89,9.725660503955696,2931.184530870385,2.0,6.785163511406947,FA,combined SNR 6.8 < 7.1,,,,,FA,
+28547519,periodic,83,7.37,7.50361782261787,1070.5193600063249,2.0,6.755900000795164,FA,combined SNR 6.8 < 7.1,,,,,FA,
+301791556,periodic,84,7.11,17.608721339918652,4873.191710287492,5.0,10.15983647537924,PC,LEO FA: invalid_transits: FA: not enough valid transits; non_unique: FA: events not unique in phased light curve; chases: FA: events not unique in local light curve; single_event: FA: dominated by sin,,,,,SYS,manual audit 2026-12-16: asteroid crossing + systematics
+305928703,periodic,83,7.59,0.2535775738924051,104.11477475371711,2.0,5.391170877027914,FA,combined SNR 5.4 < 7.1,,,,,FA,
+267739506,periodic,84,7.45,14.523633066666669,2276.15352621946,3.0,5.755589567182327,FA,combined SNR 5.8 < 7.1,,,,,FA,
+150712116,periodic,83,7.46,1.5696777407035176,2770.4231393712275,1.0,5.157166717491254,FA,combined SNR 5.2 < 7.1,,,,,FA,
+354173894,periodic,83,7.09,6.351420359865471,1145.8719035058195,2.0,7.092166276595828,FA,combined SNR 7.1 < 7.1,,,,,FA,
+411302809,periodic,83,8.13,20.8906454858066,2408.440950128395,2.0,6.336273701927154,FA,combined SNR 6.3 < 7.1,,,,,FA,
+113712870,periodic,84,7.17,20.81766097009513,1516.8016948187528,7.0,5.532150977491254,FA,combined SNR 5.5 < 7.1,,,,,FA,
+236654488,periodic,83,7.1,13.894432912289696,1504.692802146767,4.0,5.946419781281487,FA,combined SNR 5.9 < 7.1,,,,,FA,
+219883904,periodic,84,7.14,8.319545043351194,723.8756718983398,8.0,10.207454874223098,EB,LEO FP: secondary: FP: significant secondary,,,,,EB,manual audit 2026-12-16: significant secondary
+136027859,periodic,83,7.3,2.1968325589495508,313.7752553760081,2.0,5.9910506910367465,FA,combined SNR 6.0 < 7.1,,,,,FA,
+129640654,periodic,84,12.39,1.4078002015209126,676.4392697596304,2.0,8.741585688458066,PC,Centroid: FAILED: TPF indirilemedi (RuntimeError: TIC 129640654 S57: SPOC TPF yok),,,,,NEB,manual audit 2026-12-16: 135 arcsec NEB
+186385108,periodic,84,7.29,3.636530613811421,892.1702721724619,3.0,5.7804743997022445,FA,combined SNR 5.8 < 7.1,,,,,FA,
+418752004,periodic,83,7.11,1.7992435475658133,82.67357908317297,3.0,6.923278057924496,FA,combined SNR 6.9 < 7.1,,,,,FA,
+217777222,periodic,83,8.02,8.537597963819096,1503.1888958795903,1.0,7.224894428232009,PC,LEO FA: invalid_transits: FA: not enough valid transits; chases: FA: events not unique in local light curve; single_event: FA: dominated by single event; bad_fit: FA: bad transit model fit; Centroid: ,,,,,FA,"manual audit 2026-12-16: LEO-vetter FA, not enough valid transits"
+18023492,periodic,83,12.97,1.657225358391032,4704.4727759398,2.0,13.536182389806036,EB,LEO FP: odd_even: FP: odd-even transit differences,,,,,EB,manual audit 2026-12-16: odd-even difference
+164146861,periodic,83,10.07,4.250586855280628,4154.49110724601,2.0,22.4293645279093,NEB,"Fark goruntusu merkezi hedeften 92.14"" (298.78 sigma) kayik",,,,,NEB,
+408502549,periodic,83,7.18,6.861968042262822,2341.8252260554405,5.0,8.035775988016892,PC,LEO FA: weak: FA: signal too weak; invalid_transits: FA: not enough valid transits; bad_shape: FA: bad transit shape; dmm: FA: inconsistent transit depths; bad_fit: FA: bad transit model fit; unphysic,,,,,HOLD,rule PC at SNR 8.0 with the discovery sector; auto-vet SNR 6.41 was pre-fix; not re-audited
+437731089,periodic,83,7.28,4.665371071356784,1997.4011462876017,1.0,6.4169273711722274,FA,combined SNR 6.4 < 7.1,,,,,FA,
+21347755,periodic,84,7.19,6.913425136425856,551.0680970933558,2.0,7.442791325070486,PC,LEO FA: weak: FA: signal too weak; invalid_transits: FA: not enough valid transits; non_unique: FA: events not unique in phased light curve; bad_fit: FA: bad transit model fit; chi: FA: inconsistent t,,,,,EB,"auto-vet record: odd/even 3.12 sigma, EB at 2P"
+230292350,periodic,81,7.11,3.9729651657013054,879.3908077271642,7.0,5.784469700006135,FA,combined SNR 5.8 < 7.1,,,,,FA,
+452662638,periodic,82,7.21,0.5237034881270134,180.89115933982163,3.0,6.707424833675285,FA,combined SNR 6.7 < 7.1,,,,,FA,
+330291269,periodic,82,7.18,3.1818877898193763,327.55235450292133,2.0,5.993441988705372,FA,combined SNR 6.0 < 7.1,,,,,FA,
+16956183,periodic,84,7.36,6.766258051902439,479.31937942429,3.0,6.136082028072936,FA,combined SNR 6.1 < 7.1,,,,,FA,
+212677978,periodic,81,11.51,0.8401625393534002,626.6620920943922,2.0,8.100972986017409,PC,"Diger sektorlerde bagimsiz tekrar yok: S81 651 ppm (8.5σ), diger sektorler 572 ± 129 ppm (4.4σ); z=0.5, LOO SNR=4.8 (beklenen ~5.0); 21"" icinde SG1 ile elenemeyen 1 komsu; Centroid: FAILED: TPF indiri",,,,,HOLD,manual audit 2026-12-16: 1 unresolved Gaia neighbour within 21 arcsec
+283789734,periodic,84,11.93,0.7952329533079848,1470.5784095303777,2.0,19.70368624997275,PC,"VSX degisken yildiz harmonik eslesmesi: ZTF J235808.51+223837.6 (BY); Tek-sektor artefakti suphesi: S57 1896 ppm (11.5σ), diger sektorler 991 ± 101 ppm (9.8σ); z=3.3, LOO SNR=9.7 (beklenen ~18.8); Cen",,,,,FP,auto-vet record: VSX BY Dra variable ZTF J235808.51+223837.6
+164882140,periodic,82,7.71,8.578600417425742,405.4069848736775,3.0,6.001891206887431,FA,combined SNR 6.0 < 7.1,,,,,FA,
+268953213,periodic,82,8.14,1.4184828331707318,203.66943099916645,2.0,5.606642892046881,FA,combined SNR 5.6 < 7.1,,,,,FA,
+217712509,periodic,83,7.44,1.361707671237756,455.8359922574295,2.0,6.095331766980991,FA,combined SNR 6.1 < 7.1,,,,,FA,
+269747432,periodic,84,7.07,5.184727844877435,648.3911899513769,2.0,7.057013498993496,FA,combined SNR 7.1 < 7.1,,,,,FA,
+186874993,periodic,83,7.07,1.3513748498878924,743.3101135520652,2.0,6.5741602741003815,FA,combined SNR 6.6 < 7.1,,,,,HOLD,"manual audit 2026-12-15: S56/S83 period difference 0.002 d, 42 arcsec neighbour 2 sigma"
+7852697,periodic,81,7.62,6.014394966666667,2063.5320112423574,5.0,5.408849530508356,FA,combined SNR 5.4 < 7.1,,,,,FA,
+367783795,periodic,84,7.54,4.715353297181664,807.8753837265897,8.0,5.628553015969211,FA,combined SNR 5.6 < 7.1,,,,,FA,
+395321246,periodic,83,7.22,4.995745801005024,3231.264239634315,1.0,6.190902475822686,FA,combined SNR 6.2 < 7.1,,,,,NEB,manual audit 2026-12-15: S83 centroid 98.8 arcsec toward a G=12.02 star
+13998268,periodic,84,7.34,5.375672319201995,1261.2256311290982,3.0,6.00177110636661,FA,combined SNR 6.0 < 7.1,,,,,FA,
+381273857,periodic,84,7.0,1.930985408944544,724.1350507300472,3.0,6.1167325056069775,FA,combined SNR 6.1 < 7.1,,,,,FA,
+188640773,periodic,84,7.12,1.9771171266031744,462.4292100667135,8.0,6.457165937917065,FA,combined SNR 6.5 < 7.1,,,,,FP,"auto-vet record: centroid shift 6.5 sigma, RUWE 1.42"
+150853165,periodic,84,7.7,3.949508484147188,1799.163682649874,2.0,5.514080424408247,FA,combined SNR 5.5 < 7.1,,,,,SYS,manual audit 2026-12-15: S57 and S84 peaks not linked by an integer cycle count
+306075055,periodic,83,7.43,16.193122392405062,2167.709822585688,2.0,6.878246690420816,FA,combined SNR 6.9 < 7.1,,,,,FA,
+47762924,periodic,82,7.15,2.704523729032258,1735.5359915916954,7.0,13.559978747122589,PC,"21"" icinde SG1 ile elenemeyen 2 komsu",,,,,KNOWN,blind control: already TOI-7691.01 on ExoFOP
+314909608,periodic,82,19.53,1.1328945357521631,9891.490439690577,2.0,107.16209193086549,EB,LEO FP: odd_even: FP: odd-even transit differences,,,,,EB,"manual audit 2026-12-15: odd-even difference, true P = 2.266 d"
+440637485,periodic,84,7.16,6.85697634391771,1071.676938410461,3.0,6.062975813471829,FA,combined SNR 6.1 < 7.1,,,,,SYS,auto-vet record: S84 only
+113712517,periodic,84,7.15,2.5264331953708976,1781.9814192412598,7.0,4.971955052557063,FA,combined SNR 5.0 < 7.1,,,,,FA,
+210037637,periodic,83,7.61,2.275696335702746,1028.9275798256729,2.0,5.63390249114126,FA,combined SNR 5.6 < 7.1,,,,,FA,
+120732391,periodic,83,7.82,3.2653667058544302,3138.2010982194856,2.0,5.74365975129445,FA,combined SNR 5.7 < 7.1,,,,,FA,
+429033836,periodic,84,7.42,6.26920960243218,947.874114634483,5.0,6.9197965726739215,FA,combined SNR 6.9 < 7.1,,,,,SYS,"manual audit 2026-12-15: S84 only, LOO 4.3"
+405736604,periodic,84,7.81,1.6520931836341337,203.41434087487005,5.0,9.420165752586572,NEB,"Fark goruntusu merkezi hedeften 76.5"" (231.16 sigma) kayik",,,,,NEB,manual audit 2026-12-15: centroid 76.5 arcsec (231 sigma)
+303193747,periodic,84,9.65,1.1781547097128224,487.4230848474245,4.0,6.25969689769107,FA,combined SNR 6.3 < 7.1,,,,,HOLD,"manual audit 2026-12-15: S84 dominated, LOO 4.9"
+343191415,periodic,84,9.2,2.599458106666667,914.480039221802,5.0,37.4600895109295,EB,LEO FP: secondary: FP: significant secondary,,,,,EB,
+434215191,periodic,84,8.84,2.4629120029216467,1410.0996823179746,3.0,5.640225476666614,FA,combined SNR 5.6 < 7.1,,,,,SYS,"auto-vet record: S84 only, LOO 4.4"
+456644070,periodic,82,11.6,1.8892907943217665,698.0431178335928,2.0,31.75885885400924,PC,"VSX degisken yildiz harmonik eslesmesi: Gaia DR3 1810585043210724352 (E); LEO FA: unphysical_duration: FA: unphysical transit orbit; Tek-sektor artefakti suphesi: S55 784 ppm (20.0σ), diger sektorler ",,,,,EB,auto-vet record: secondary eclipse 4.66 sigma at phase 0.5
+57957429,periodic,84,7.08,1.5753918419654716,1257.5106938753786,2.0,6.291589777697195,FA,combined SNR 6.3 < 7.1,,,,,FA,
+20635310,periodic,83,7.2,6.040432505882353,2294.3531337039167,2.0,19.941822890821538,EB,LEO FP: secondary: FP: significant secondary,,,,,EB,"manual audit 2026-12-15: significant secondary, RUWE 1.77"
+405173325,periodic,83,7.04,11.429182903587444,1514.1735597504778,2.0,6.9498324697259815,FA,combined SNR 6.9 < 7.1,,,,,FA,
+437737036,periodic,84,14.92,1.2576996593917709,3405.052163206873,3.0,25.59170993566705,PC,"Katalog sorgusu basarisiz: vsx; LEO FA: unphysical_duration: FA: unphysical transit orbit; 21"" icinde SG1 ile elenemeyen 1 komsu; Centroid: FAILED: TPF indirilemedi (RuntimeError: TIC 437737036 S57: S",,,,,NEB,manual audit 2026-12-15: FFI centroid on G=15.97 star 42.8 arcsec away
+205486504,periodic,81,7.49,0.5106256925306577,406.5834734088597,2.0,6.887695209929055,FA,combined SNR 6.9 < 7.1,,,,,FA,
+418917467,periodic,82,7.15,4.290178392249589,3810.6915466536943,2.0,6.741836225586275,FA,combined SNR 6.7 < 7.1,,,,,FA,
+250232879,periodic,82,7.09,4.884277836784817,1178.8651928200527,2.0,6.052708652396652,FA,combined SNR 6.1 < 7.1,,,,,FA,
+150619115,periodic,83,7.08,7.561831459413122,1440.0170954459832,2.0,7.691651321485426,PC,LEO FA: weak: FA: signal too weak; invalid_transits: FA: not enough valid transits; non_unique: FA: events not unique in phased light curve; chases: FA: events not unique in local light curve; bad_fit,,,,,FP,"manual audit 2026-12-15: Gaia NSS orbit P=490 d, RUWE 10.7"
+299215538,periodic,83,7.3,5.296896046045695,82.2124097908991,6.0,7.990740508744522,PC,LEO FA: weak: FA: signal too weak; invalid_transits: FA: not enough valid transits; non_unique: FA: events not unique in phased light curve; bad_fit: FA: bad transit model fit; unphysical_duration: FA,,,,,SYS,"manual audit 2026-12-15: S83 only, 5 archival SPOC sectors MES 3.3"
+353185921,periodic,83,7.45,9.79438019092375,5091.824455786095,3.0,6.321806943022628,FA,combined SNR 6.3 < 7.1,,,,,FA,
+16875905,periodic,84,8.77,1.2698193798214286,606.7815580549517,2.0,5.789287452959768,FA,combined SNR 5.8 < 7.1,,,,,FA,
+272099456,periodic,82,7.22,2.6639265767741938,1440.567323612948,2.0,7.1554675631326585,PC,LEO FA: invalid_transits: FA: not enough valid transits; unphysical_duration: FA: unphysical transit orbit; chi: FA: inconsistent transit SNRs; LPP=3.02 > 3.0; Gaia sorgusu: QUERY_FAILED: vizier.cds.u,,,,,HOLD,"manual audit 2026-12-15: S56 4.4 sigma, T14 3.5 sigma too long"
+422116092,periodic,83,7.03,1.5747917993638914,1085.8388378037089,2.0,6.203726024102076,FA,combined SNR 6.2 < 7.1,,,,,FA,
+418994204,periodic,83,7.33,1.4243888779272151,886.6927505090667,2.0,5.750650784680121,FA,combined SNR 5.8 < 7.1,,,,,FA,
+301945644,periodic,84,11.43,1.3620090745247149,701.5638029783131,2.0,8.916669712785955,NEB,"Fark goruntusu merkezi hedeften 67.71"" (35.22 sigma) kayik",,,,,NEB,"manual audit 2026-12-15: centroid 69.5 arcsec, on ZTF19abzhijc"
+243156517,periodic,84,7.45,16.991153889584517,3947.218318941264,4.0,7.492638955137039,PC,LEO FA: invalid_transits: FA: not enough valid transits; chases: FA: events not unique in local light curve; single_event: FA: dominated by single event; bad_fit: FA: bad transit model fit; Centroid: ,,,,,HOLD,rule PC at SNR 7.5 with the discovery sector; auto-vet SNR 5.55 was pre-fix; not re-audited
+395477762,periodic,81,10.5,6.371342219704434,3421.2114029505683,3.0,153.68046264417583,EB,LEO FP: secondary: FP: significant secondary,,,,,EB,
+311025335,periodic,83,24.58,0.5084568784701615,58233.39905779626,3.0,653.215578488401,EB,LEO FP: large: FP: radius too large; secondary: FP: significant secondary,,,,,EB,
+272783984,periodic,84,7.29,5.884886524523452,800.8770538379179,8.0,5.748931260363939,FA,combined SNR 5.7 < 7.1,,,,,SYS,"manual audit 2026-12-15: S84 only, LOO 4.4"
+197553172,periodic,84,7.27,2.7442677783902973,168.56308155488307,5.0,5.6307689561152,FA,combined SNR 5.6 < 7.1,,,,,FA,
+434217165,periodic,84,8.72,0.9843846154146342,261.68022245438567,2.0,7.041167704057635,FA,combined SNR 7.0 < 7.1,,,,,SYS,manual audit 2026-12-15: per-sector periods disagree by 0.003 d
+293195236,periodic,82,8.22,6.0375713495205945,4709.192077994717,4.0,5.778719725492056,FA,combined SNR 5.8 < 7.1,,,,,FA,
+188641597,periodic,84,7.55,9.3772433517909,905.2126106403348,8.0,6.50359861262118,FA,combined SNR 6.5 < 7.1,,,,,FP,"manual audit 2026-12-15: RUWE 7.56, Gaia NSS"
+97249935,periodic,83,17.32,0.68307964381122,1363.2136184968126,2.0,22.164307145366056,NEB,"Fark goruntusu merkezi hedeften 23.01"" (8.28 sigma) kayik",,,,,NEB,manual audit 2026-12-15: S56 centroid 23 arcsec (8.3 sigma)
+186907842,periodic,83,7.58,1.223978303517588,1162.590604858364,1.0,6.168504463679433,FA,combined SNR 6.2 < 7.1,,,,,FA,
+408237339,periodic,84,7.55,6.245640430430659,993.205386735589,4.0,6.599540296200791,FA,combined SNR 6.6 < 7.1,,,,,FA,
+269352095,periodic,82,8.14,1.7765027386861312,1388.7395173386967,3.0,6.538388740576367,FA,combined SNR 6.5 < 7.1,,,,,FA,
+275633324,periodic,84,13.72,1.2657618890554725,2270.9200499244803,9.0,60.1269668125565,NEB,"Fark goruntusu merkezi hedeften 19.53"" (9.39 sigma) kayik",,,,,NEB,
+336692675,periodic,84,7.45,4.303138567924092,994.0993922544252,2.0,6.732480550148382,FA,combined SNR 6.7 < 7.1,,,,,FP,"auto-vet record: centroid shift 3.7 sigma, unresolved neighbour"
+440047212,periodic,84,7.25,4.68597109250576,3151.910368354923,2.0,6.427484196903965,FA,combined SNR 6.4 < 7.1,,,,,FP,"manual audit 2026-12-15: S84 centroid 128 arcsec, no second-sector detection"
+44453747,periodic,84,10.99,1.106650979214597,3390.111440285101,2.0,10.165413187622052,PC,"LEO FA: bad_fit: FA: bad transit model fit; Tek-sektor artefakti suphesi: S57 3558 ppm (10.2σ), diger sektorler 167 ± 405 ppm (0.4σ); z=5.3, LOO SNR=8.4 (beklenen ~8.8)",,,,,PC,docs/results/TIC_44453747_audit.md
+363902263,periodic,84,7.91,1.197013370947631,302.2086408665331,2.0,8.22600716224767,NEB,"Fark goruntusu merkezi hedeften 20.68"" (3.41 sigma) kayik",,,,,NEB,auto-vet record: centroid shift 14.5 sigma
+270491526,periodic,84,7.83,1.5085857972199508,990.2793610406436,8.0,5.003275841471677,FA,combined SNR 5.0 < 7.1,,,,,FA,"manual audit 2026-12-15: per-sector periods scatter, all 3.0-4.6 sigma"
+257220612,periodic,83,7.47,1.4362902006528837,729.3532096341372,2.0,6.541260524894822,FA,combined SNR 6.5 < 7.1,,,,,FP,"manual audit 2026-12-15: RUWE 5.23, 3 unresolved neighbours"
+129489962,periodic,83,7.22,0.7012264539837398,811.0869574817635,3.0,5.512483606220391,FA,combined SNR 5.5 < 7.1,,,,,FA,
+427681400,periodic,83,7.06,0.6831993166716197,1337.0115964258846,2.0,5.367392336059283,FA,combined SNR 5.4 < 7.1,,,,,FA,
+407304445,periodic,83,7.2,4.827735150753769,2670.7745916768854,1.0,6.014194730357696,FA,combined SNR 6.0 < 7.1,,,,,HOLD,manual audit 2026-12-15: S83 only
+51774068,single,81,,,2985.9,,,background,background excess 26554 ppm >= dip 3220 ppm,,3530.12085,2.5,14.61,background,
+435235950,single,83,,,26250.6,,,neb,in-event centroid shift 5.7 sigma (pixel-level check needed),,3576.05349,4.0,44.46,EB,manual audit 2026-12-14: S56 eclipses 17.7 % and 3.1 % on target
+419325996,single,82,,,3277.1,,,asteroid,flux bump 39 sigma with centroid excursion 8 sigma,,3541.7177,1.5,9.27,asteroid,
+248213009,single,81,,,3400.0,,,pc,"SES 9.0, inverted 4.7, centroid shift 3.3 sigma",,3527.94718,2.5,9.0,HOLD,"manual audit 2026-12-14: single sector, SES 9, not localised"
+293106020,single,82,,,3223.6,,,background,background excess 69661 ppm >= dip 7124 ppm,,3557.66943,10.0,10.67,background,
+288621065,single,81,,,66333.1,,,pc,"SES 280.9, inverted 78.3, centroid shift 2.0 sigma",,3511.21273,1.5,280.94,EB,"manual audit 2026-12-14: P=24.619 d, secondary at phase 0.45"
+365965604,single,84,,,3048.8,,,neb,in-event centroid shift 9.6 sigma (pixel-level check needed),,3591.6038,8.0,9.04,neb,manual audit 2026-12-14: signal on a neighbour ~46 arcsec away
+408410621,single,83,,,13977.4,,,asteroid,flux bump 23 sigma with centroid excursion 11 sigma,,3579.22031,1.5,11.51,asteroid,
+301791556,single,84,,,9868.0,,,asteroid,flux bump 28 sigma with centroid excursion 8 sigma,,3608.9332,1.5,10.36,asteroid,
+26762980,single,84,,,3632.1,,,background,background excess 11280 ppm >= dip 4114 ppm,,3601.17616,6.0,14.8,background,
+303202865,single,84,,,16281.1,,,neb,in-event centroid shift 6.4 sigma (pixel-level check needed),,3586.04201,2.5,24.86,neb,
+423327667,single,83,,,2689.7,,,pc,"SES 9.3, inverted 5.9, centroid shift 2.6 sigma",,3576.66707,2.5,9.34,excluded,"rule pc; excluded in the manual TESSCut pass of 2026-12-16, per-star type not kept"
+53758034,single,84,,,9104.6,,,pc,"SES 20.1, inverted 6.0, centroid shift 2.1 sigma",,3591.78684,1.5,20.05,EB,"manual audit 2026-12-16: Gaia DR3 NSS SB1 P=32.23806 d, event at 56.000 orbits S17->S84"
+205738177,single,81,,,13474.0,,,background,background excess 18570 ppm >= dip 13498 ppm,,3510.90781,1.5,9.55,background,
+334489754,single,84,,,725.6,,,gap_edge,2.3 h from a gap or sector edge,,3595.67755,8.0,9.52,gap_edge,
+58796932,single,84,,,6861.5,,,pc,"SES 10.0, inverted 4.2, centroid shift 2.3 sigma",,3605.54415,2.5,9.98,excluded,"rule pc; excluded in the manual TESSCut pass of 2026-12-16, per-star type not kept"
+456905345,single,84,,,8272.8,,,noise,"SES 8.8, inverted SES 8.1, second event SES 4.3",,3585.15504,6.0,8.75,noise,
+278534672,single,83,,,5821.0,,,noise,"SES 9.2, inverted SES 7.1, second event SES 3.5",,3579.9356,1.5,9.15,noise,
+43916256,single,83,,,4611.2,,,pc,"SES 9.9, inverted 5.2, centroid shift 3.2 sigma",,3572.58528,2.5,9.91,excluded,"rule pc; excluded in the manual TESSCut pass of 2026-12-16, per-star type not kept"
+422074228,single,83,,,4536.0,,,background,background excess 148171 ppm >= dip 7645 ppm,,3574.03499,10.0,10.36,background,
+127420134,single,84,,,1603.5,,,neb,in-event centroid shift 6.0 sigma (pixel-level check needed),,3598.02264,8.0,8.29,neb,
+434214362,single,84,,,6105.9,,,background,background excess 21545 ppm >= dip 6330 ppm,,3602.08587,4.0,10.65,background,
+10639060,single,81,,,9482.2,,,neb,in-event centroid shift 16.1 sigma (pixel-level check needed),,3530.31973,6.0,22.26,neb,
+397560113,single,84,,,4605.5,,,noise,"SES 8.4, inverted SES 6.8, second event SES 3.7",,3594.20638,6.0,8.44,noise,
+58764145,single,84,,,5764.5,,,background,background excess 11862 ppm >= dip 5931 ppm,,3605.80792,2.5,13.75,background,
+427692720,single,84,,,6176.1,,,background,background excess 7829 ppm >= dip 6246 ppm,,3605.54655,1.5,9.45,background,
+239556412,single,84,,,19562.0,,,neb,in-event centroid shift 7.4 sigma (pixel-level check needed),,3585.16857,6.0,11.21,neb,
+20827517,single,83,,,4476.3,,,pc,"SES 10.3, inverted 3.6, centroid shift 2.9 sigma",,3582.12206,1.5,10.32,pc,docs/results/TIC_20827517_duotransit.csv; ExoFOP 2026-12-17/18
+236815646,single,82,,,2014.4,,,asteroid,flux bump 7 sigma with centroid excursion 6 sigma,,3544.76192,10.0,11.1,asteroid,
+395477762,single,81,,,4146.7,,,noise,"SES 21.8, inverted SES 9.0, second event SES 20.9",,3529.61024,1.5,21.81,noise,
+241057040,single,82,,,8655.1,,,background,background excess 46327 ppm >= dip 8363 ppm,,3557.67624,4.0,8.98,background,
+431238085,single,84,,,1214.8,,,neb,in-event centroid shift 6.0 sigma (pixel-level check needed),,3585.15481,8.0,8.59,neb,
+354356589,single,83,,,5480.9,,,pc,"SES 12.0, inverted 3.8, centroid shift 0.8 sigma",,3567.45178,2.5,12.01,excluded,"rule pc; excluded in the manual TESSCut pass of 2026-12-16, per-star type not kept"
+344222916,single,83,,,2948.8,,,background,background excess 3352 ppm >= dip 2935 ppm,,3579.99096,4.0,8.85,background,
+269194685,single,82,,,2866.2,,,pc,"SES 11.3, inverted 7.0, centroid shift 3.2 sigma",,3555.56047,6.0,11.31,excluded,"rule pc; excluded in the manual TESSCut pass of 2026-12-16, per-star type not kept"
+345737809,single,81,,,1573.9,,,neb,in-event centroid shift 6.1 sigma (pixel-level check needed),,3528.05978,10.0,12.61,neb,
+97071141,single,82,,,3437.2,,,pc,"SES 9.8, inverted 4.0, centroid shift 1.0 sigma",,3550.06013,2.5,9.83,excluded,"rule pc; excluded in the manual TESSCut pass of 2026-12-16, per-star type not kept"
+322156005,single,83,,,4848.9,,,neb,in-event centroid shift 5.3 sigma (pixel-level check needed),,3575.03943,2.5,10.78,neb,
+115661799,single,84,,,4343.7,,,background,background excess 21032 ppm >= dip 4362 ppm,,3585.3559,4.0,19.41,background,
+56245766,single,84,,,3189.3,,,noise,"SES 9.5, inverted SES 8.2, second event SES 2.9",,3587.46736,1.5,9.48,noise,
+354357578,single,83,,,4859.9,,,pc,"SES 9.1, inverted 4.4, centroid shift 1.9 sigma",,3564.33128,2.5,9.11,excluded,"rule pc; excluded in the manual TESSCut pass of 2026-12-16, per-star type not kept"

@@ -137,7 +137,8 @@ def figure(per, st, path):
         im = a.imshow(frac, origin="lower", cmap=cmap, vmin=0, vmax=1, aspect="auto")
         for (i, j), nn in np.ndenumerate(n):
             if nn:
-                a.text(j, i, f"{k[i, j]}/{nn}", ha="center", va="center", fontsize=7,
+                label = f"{k[i, j]}/{nn}"
+                a.text(j, i, label, ha="center", va="center", fontsize=7 if len(label) < 7 else 5.8,
                        color="#ffffff" if frac[i, j] > 0.35 else "#191919")
         a.set_xticks(np.arange(len(xbins)) - 0.5, [f"{x:g}" for x in xbins])
         a.set_yticks(np.arange(len(ybins)) - 0.5, [f"{y:g}" for y in ybins])
